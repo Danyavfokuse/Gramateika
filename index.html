@@ -418,11 +418,21 @@ const OWL_TREATS = [
   { id: 'apple', name: 'Яблочко-знайка', price: 25, xp: 80, emoji: '🍎', reaction: 'Хрум-хрум! Плюс 80 опыта!' }
 ];
 
-const STORAGE_KEY = 'gramoteika_progress_v3';
+const STORAGE_KEY = 'gramoteika_progress_v4';
 const DEFAULT_PROGRESS = {
-  acorns: 35, xp: 20, streak: 1, lastPlayedDate: null, soundEnabled: true, voiceEnabled: true,
-  completedModules: {}, mistakesQueue: [], ownedItems: [], equippedItems: []
+  acorns: 10, xp: 20, streak: 1, lastPlayedDate: null, soundEnabled: true, voiceEnabled: true,
+  completedModules: {}, mistakesQueue: [], ownedItems: [], equippedItems: [],
+  tickets: [] // { id, cloudId, code, minutes, status: 'active'|'used', createdAt, usedAt, timerEndsAt }
 };
+
+// Расчёт жёлудей (-40% от базовой шкалы, 1 🌰 = 1 минута свободного времени)
+function calculateAcornReward(stars, isRepeat = false) {
+  const baseWithReduction = Math.max(1, Math.round((20 + stars * 5) * 0.6)); // 1★=15, 2★=18, 3★=21
+  if (isRepeat) {
+    return Math.max(5, Math.round(baseWithReduction * 0.5));
+  }
+  return baseWithReduction;
+}
 
 function getOwlLevelInfo(xp) {
   let current = OWL_LEVELS[0], next = OWL_LEVELS[1] || null;
@@ -471,8 +481,29 @@ function mergeCurriculum(cloudModules, cloudTasks) {
 // 3.5. АНАЛИТИЧЕСКОЕ ЯДРО ДЛЯ АДМИНА (ОШИБКИ И ГАРВАРДСКИЙ ОТЧЁТ «ДО И ПОСЛЕ»)
 // ============================================================================
 function buildStudentAnalytics(student, stAttempts, stCpResults, cpList, taskMap) {
+  const practiceAttempts = (stAttempts || []).filter(a => !String(a.module_id || '').startsWith('ticket:'));
+  const ticketRows = (stAttempts || []).filter(a => String(a.module_id || '').startsWith('ticket:'));
+
+  const ticketsSummary = ticketRows
+    .map(r => {
+      const parts = String(r.module_id || '').split(':');
+      const code = parts[1] || '0000';
+      const status = parts[2] === 'used' || r.stars === 2 ? 'used' : 'active';
+      return {
+        id: r.id,
+        code,
+        minutes: Number(r.accuracy) || 0,
+        status,
+        date: new Date(r.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+      };
+    })
+    .sort((a, b) => b.id.localeCompare(a.id));
+
+  const totalTicketMinutes = ticketsSummary.reduce((s, t) => s + t.minutes, 0);
+  const activeTicketMinutes = ticketsSummary.filter(t => t.status === 'active').reduce((s, t) => s + t.minutes, 0);
+
   const sortedCp = [...stCpResults].sort((a, b) => new Date(a.completed_at) - new Date(b.completed_at));
-  const sortedAtt = [...stAttempts].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const sortedAtt = [...practiceAttempts].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
 
   // Точка 0 («До»): приоритетно вводная контрольная или первый срез, если срезов нет — первый урок
   const baselineCp = sortedCp.find(r => {
@@ -588,7 +619,10 @@ function buildStudentAnalytics(student, stAttempts, stCpResults, cpList, taskMap
     }),
     detailedMistakes,
     masteredRules,
-    narrative
+    narrative,
+    ticketsSummary,
+    totalTicketMinutes,
+    activeTicketMinutes
   };
 }
 
@@ -603,6 +637,7 @@ function formatReportPlainText(rep) {
     `• Текущий срез (после): ${rep.afterScore !== null ? rep.afterScore + '%' : 'нет данных'}`,
     rep.delta !== null ? `• Динамика прироста: ${rep.delta >= 0 ? '+' + rep.delta : rep.delta}%` : null,
     `• Пройдено уроков: ${rep.lessonsCount} | Контрольных срезов: ${rep.checkpointsCount}`,
+    rep.totalTicketMinutes > 0 ? `• Заработано и обменено минут отдыха: ${rep.totalTicketMinutes} мин (1 жёлудь = 1 мин)` : null,
     ``,
     `2. ПЕДАГОГИЧЕСКОЕ РЕЗЮМЕ`,
     rep.narrative,
@@ -760,6 +795,7 @@ function App() {
   });
 
   const [screen, setScreen] = useState('home');
+  const [owlRoomTab, setOwlRoomTab] = useState('tickets');
   const [gradeFilter, setGradeFilter] = useState('all');
   const [activeLesson, setActiveLesson] = useState(null);
   const [lastSummary, setLastSummary] = useState(null);
@@ -855,7 +891,11 @@ function App() {
   const handleLessonFinish = async ({ correctCount, totalTasks, fixedIds, failedIds }) => {
     const accuracy = totalTasks > 0 ? Math.round((correctCount / totalTasks) * 100) : 100;
     const stars = accuracy >= 85 ? 3 : accuracy >= 60 ? 2 : 1;
-    const acorns = 20 + stars * 5;
+    const prevAttempts = activeLesson.mode === 'module'
+      ? (progress.completedModules[activeLesson.moduleId]?.attempts || 0)
+      : 0;
+    const isRepeat = prevAttempts > 0;
+    const acorns = calculateAcornReward(stars, isRepeat);
     const xp = 40 + stars * 15;
     SoundFX.fanfare(progress.soundEnabled);
 
@@ -890,6 +930,91 @@ function App() {
     setLastSummary({ stars, acorns, xp, accuracy, title: activeLesson.title, isCheckpoint: activeLesson.mode === 'checkpoint' });
     setScreen('summary');
   };
+
+  // Обмен жёлудей на «Билетик отдыха» (1 🌰 = 1 минута)
+  const handleCreateTimeTicket = async (minutes) => {
+    const mins = Math.floor(Number(minutes) || 0);
+    if (mins <= 0 || progress.acorns < mins) return null;
+
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    const localId = 'tkt_' + Date.now();
+    const nowIso = new Date().toISOString();
+
+    SoundFX.fanfare(progress.soundEnabled);
+    OwlVoice.speak(
+      `Билетик на ${mins} минут свободного времени готов! Покажи его родителям.`,
+      progress.voiceEnabled,
+      { emotion: 'celebrating' }
+    );
+
+    let cloudId = null;
+    if (session?.user?.id) {
+      const { data } = await sb
+        .from('attempts')
+        .insert({
+          student_id: session.user.id,
+          module_id: `ticket:${code}:active`,
+          accuracy: mins,
+          stars: 1,
+          failed_task_ids: []
+        })
+        .select('id')
+        .maybeSingle();
+      if (data?.id) cloudId = data.id;
+    }
+
+    const newTicket = {
+      id: localId,
+      cloudId,
+      code,
+      minutes: mins,
+      status: 'active',
+      createdAt: nowIso,
+      usedAt: null,
+      timerEndsAt: null
+    };
+
+    setProgress(p => ({
+      ...p,
+      acorns: p.acorns - mins,
+      tickets: [newTicket, ...(p.tickets || [])]
+    }));
+
+    return newTicket;
+  };
+
+  // Запуск мягкого таймера отдыха на билетике
+  const handleStartTicketTimer = (ticketId) => {
+    SoundFX.tap(progress.soundEnabled);
+    setProgress(p => ({
+      ...p,
+      tickets: (p.tickets || []).map(t => {
+        if (t.id !== ticketId || t.timerEndsAt) return t;
+        return { ...t, timerEndsAt: Date.now() + t.minutes * 60 * 1000 };
+      })
+    }));
+  };
+
+  // Отметить билетик как использованный (после показа родителям)
+  const handleMarkTicketUsed = async (ticket) => {
+    SoundFX.success(progress.soundEnabled);
+    setProgress(p => ({
+      ...p,
+      tickets: (p.tickets || []).map(t =>
+        t.id === ticket.id
+          ? { ...t, status: 'used', usedAt: new Date().toISOString(), timerEndsAt: null }
+          : t
+      )
+    }));
+
+    if (ticket.cloudId) {
+      await sb
+        .from('attempts')
+        .update({ module_id: `ticket:${ticket.code}:used`, stars: 2 })
+        .eq('id', ticket.cloudId);
+    }
+  };
+
 
   if (!authReady) return <div className="min-h-screen flex items-center justify-center font-black text-slate-500">Загружаем Грамотейку...</div>;
   if (!session && !guestMode) return <AuthScreen onGuest={() => setGuestMode(true)} />;
@@ -942,9 +1067,14 @@ function App() {
         {screen === 'owl_room' && (
           <OwlRoomScreen
             progress={progress}
+            profile={profile}
             owlLevelInfo={owlLevelInfo}
+            initialTab={owlRoomTab}
             onBack={() => setScreen('home')}
             onTapOwl={handleTapOwl}
+            onCreateTicket={handleCreateTimeTicket}
+            onStartTicketTimer={handleStartTicketTimer}
+            onMarkTicketUsed={handleMarkTicketUsed}
             onFeed={(t) => {
               if (progress.acorns < t.price) return;
               SoundFX.fanfare(progress.soundEnabled);
@@ -984,7 +1114,14 @@ function App() {
                     <ShieldCheck className="w-4 h-4" /> Админ-панель
                   </button>
                 )}
-                <div className="bg-white border-2 border-amber-200 px-3 py-1.5 rounded-2xl font-black text-amber-900 text-sm">🌰 {progress.acorns}</div>
+                <button
+                  onClick={() => { setOwlRoomTab('tickets'); setScreen('owl_room'); }}
+                  className="btn-3d bg-white border-2 border-amber-300 border-b-4 px-3 py-1.5 rounded-2xl font-black text-amber-900 text-xs sm:text-sm flex items-center gap-1.5 hover:bg-amber-50"
+                  title="1 жёлудь = 1 минута отдыха в телефоне"
+                >
+                  <span>🌰 {progress.acorns}</span>
+                  <span className="text-amber-600 font-extrabold">= {progress.acorns} мин</span>
+                </button>
                 <button onClick={() => setProgress(p => ({ ...p, voiceEnabled: !p.voiceEnabled }))} className={`px-2.5 py-2 rounded-2xl border-2 text-xs font-black ${progress.voiceEnabled ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-400'}`}>🦉</button>
                 <button onClick={() => setProgress(p => ({ ...p, soundEnabled: !p.soundEnabled }))} className="p-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-600">
                   {progress.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
@@ -1010,6 +1147,27 @@ function App() {
                 </div>
               </div>
             </section>
+
+            {/* Активный «Билетик отдыха» для показа родителям */}
+            {(progress.tickets || []).filter(t => t.status === 'active').length > 0 && (
+              <section className="bg-gradient-to-r from-amber-100 via-yellow-50 to-orange-100 rounded-3xl p-4 sm:p-5 border-2 border-amber-300 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 animate-pop">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-400 text-amber-950 text-2xl flex items-center justify-center shrink-0 shadow-xs">🎟️</div>
+                  <div>
+                    <div className="text-xs font-black text-amber-800 uppercase">Готово к показу родителям</div>
+                    <div className="font-black text-slate-900 text-base">
+                      Активный билетик на {(progress.tickets || []).find(t => t.status === 'active')?.minutes} мин (№{(progress.tickets || []).find(t => t.status === 'active')?.code})
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => { setOwlRoomTab('tickets'); setScreen('owl_room'); }}
+                  className="btn-3d w-full sm:w-auto px-5 py-2.5 rounded-2xl bg-amber-500 border-b-4 border-amber-700 text-white font-black text-xs sm:text-sm shrink-0"
+                >
+                  Открыть билетик
+                </button>
+              </section>
+            )}
 
             {visibleCheckpoints.length > 0 && (
               <section className="bg-white rounded-3xl p-5 border-2 border-indigo-200 shadow-sm space-y-3">
@@ -1054,7 +1212,7 @@ function App() {
                 <div className="w-11 h-11 rounded-2xl bg-violet-500 text-white flex items-center justify-center shrink-0"><HomeIcon /></div>
                 <div>
                   <div className="font-black text-sm sm:text-base">Домик Совёнка</div>
-                  <div className="text-xs font-bold text-slate-500">Угощения и наряды</div>
+                  <div className="text-xs font-bold text-slate-500">Минуты отдыха, угощения и наряды</div>
                 </div>
               </button>
             </section>
@@ -1319,50 +1477,313 @@ function LessonEngine({ lesson, equippedItems, soundEnabled, voiceEnabled, onExi
 }
 
 // ============================================================================
-// 8. ДОМИК СОВЁНКА
+// 8. ДОМИК СОВЁНКА (ОБМЕН ЖЁЛУДЕЙ НА МИНУТЫ ОТДЫХА 1:1 + УГОЩЕНИЯ + НАРЯДЫ)
 // ============================================================================
-function OwlRoomScreen({ progress, owlLevelInfo, onBack, onTapOwl, onFeed, onBuyItem }) {
+function OwlRoomScreen({
+  progress,
+  profile,
+  owlLevelInfo,
+  initialTab = 'tickets',
+  onBack,
+  onTapOwl,
+  onCreateTicket,
+  onStartTicketTimer,
+  onMarkTicketUsed,
+  onFeed,
+  onBuyItem
+}) {
+  const [tab, setTab] = useState(initialTab); // tickets | treats | wear
+  const [selectedMins, setSelectedMins] = useState(15);
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  // Обновляем секундомер для активных таймеров
+  useEffect(() => {
+    const hasRunning = (progress.tickets || []).some(t => t.status === 'active' && t.timerEndsAt);
+    if (!hasRunning) return;
+    const iv = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [progress.tickets]);
+
+  const activeTickets = (progress.tickets || []).filter(t => t.status === 'active');
+  const usedTickets = (progress.tickets || []).filter(t => t.status === 'used');
+  const maxStep = Math.max(5, Math.floor(progress.acorns / 5) * 5);
+  const clampedMins = progress.acorns >= 5 ? Math.min(selectedMins, maxStep) : progress.acorns;
+
+  const formatCountdown = (endsAt) => {
+    const diffMs = Math.max(0, endsAt - nowTick);
+    const totalSec = Math.floor(diffMs / 1000);
+    const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const ss = String(totalSec % 60).padStart(2, '0');
+    return { text: `${mm}:${ss}`, finished: diffMs === 0 };
+  };
+
   return (
-    <div className="space-y-5 pb-10">
+    <div className="space-y-5 pb-12">
+      {/* Шапка */}
       <div className="flex items-center justify-between bg-white rounded-3xl p-4 border-2 border-violet-100">
-        <button onClick={onBack} className="btn-3d flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-100 border-b-4 border-slate-200 font-black text-slate-700"><ArrowLeft /> Назад</button>
+        <button onClick={onBack} className="btn-3d flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-100 border-b-4 border-slate-200 font-black text-slate-700">
+          <ArrowLeft /> Назад
+        </button>
         <h2 className="text-lg font-black">Домик Совёнка</h2>
-        <div className="bg-amber-50 border-2 border-amber-200 px-3 py-1.5 rounded-2xl font-black text-amber-900">🌰 {progress.acorns}</div>
+        <div className="bg-amber-50 border-2 border-amber-200 px-3 py-1.5 rounded-2xl font-black text-amber-900 text-sm">
+          🌰 {progress.acorns} = {progress.acorns} мин
+        </div>
       </div>
 
-      <div className="bg-gradient-to-br from-violet-100 via-sky-50 to-amber-50 rounded-3xl p-6 border-2 border-violet-200 text-center space-y-2">
-        <OwlMascot emotion="happy" equippedItems={progress.equippedItems} size={146} interactive onTap={onTapOwl} />
-        <div className="font-black text-indigo-800">{owlLevelInfo.current.badge} Уровень {owlLevelInfo.current.level}: {owlLevelInfo.current.title} ({progress.xp} опыта)</div>
+      {/* Сцена с Совёнком */}
+      <div className="bg-gradient-to-br from-violet-100 via-sky-50 to-amber-50 rounded-3xl p-5 border-2 border-violet-200 text-center space-y-2">
+        <OwlMascot emotion="happy" equippedItems={progress.equippedItems} size={132} interactive onTap={onTapOwl} />
+        <div className="font-black text-indigo-800 text-sm sm:text-base">
+          {owlLevelInfo.current.badge} Уровень {owlLevelInfo.current.level}: {owlLevelInfo.current.title} ({progress.xp} опыта)
+        </div>
+        <p className="text-xs font-bold text-slate-600">
+          1 жёлудь = 1 минута свободного времени в телефоне · или вкусняшка и наряд для Совёнка!
+        </p>
       </div>
 
-      <h3 className="font-black text-lg">🍎 Угощения (+опыт)</h3>
-      <div className="grid grid-cols-3 gap-3">
-        {OWL_TREATS.map(t => (
-          <div key={t.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 text-center space-y-2">
-            <div className="text-3xl">{t.emoji}</div>
-            <div className="font-black text-sm">{t.name}</div>
-            <button onClick={() => onFeed(t)} disabled={progress.acorns < t.price}
-              className="btn-3d w-full py-2 rounded-xl bg-amber-400 border-b-4 border-amber-600 text-amber-950 font-black text-xs disabled:opacity-40">🌰 {t.price}</button>
-          </div>
+      {/* Вкладки */}
+      <div className="grid grid-cols-3 gap-2">
+        {[
+          { id: 'tickets', label: '🎟️ Время в телефоне' },
+          { id: 'treats', label: '🍎 Угощения' },
+          { id: 'wear', label: '👑 Наряды' }
+        ].map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`btn-3d py-3 rounded-2xl font-black text-xs sm:text-sm border-b-4 ${
+              tab === t.id
+                ? 'bg-violet-600 border-violet-800 text-white'
+                : 'bg-white border-slate-200 text-slate-600'
+            }`}
+          >
+            {t.label}
+          </button>
         ))}
       </div>
 
-      <h3 className="font-black text-lg">👑 Наряды</h3>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {SHOP_ACCESSORIES.map(it => {
-          const owned = progress.ownedItems.includes(it.id);
-          const eq = progress.equippedItems.includes(it.id);
-          return (
-            <div key={it.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-3"><span className="text-3xl">{it.emoji}</span><span className="font-black">{it.name}</span></div>
-              <button onClick={() => onBuyItem(it)} disabled={!owned && progress.acorns < it.price}
-                className={`btn-3d px-4 py-2 rounded-xl font-black text-xs border-b-4 ${owned ? (eq ? 'bg-emerald-100 border-emerald-300 text-emerald-900' : 'bg-violet-500 border-violet-700 text-white') : 'bg-amber-400 border-amber-600 text-amber-950 disabled:opacity-40'}`}>
-                {owned ? (eq ? 'Снять' : 'Надеть') : `🌰 ${it.price}`}
+      {/* ВКЛАДКА 1: ОБМЕН ЖЁЛУДЕЙ НА БИЛЕТИКИ ОТДЫХА */}
+      {tab === 'tickets' && (
+        <div className="space-y-5">
+          {/* Обменник 1 🌰 = 1 минута */}
+          <div className="bg-white rounded-3xl p-5 sm:p-6 border-2 border-amber-200 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-black text-lg text-slate-800">Обменять жёлуди на время отдыха</h3>
+                <p className="text-xs font-bold text-slate-500">
+                  Курс: <strong className="text-amber-800">1 🌰 = 1 минута</strong>. Выбери время и покажи билетик родителям.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-black">
+                Доступно: {progress.acorns} мин
+              </span>
+            </div>
+
+            {/* Быстрые кнопки выбора минут */}
+            <div className="grid grid-cols-4 gap-2">
+              {[10, 15, 20, 30].map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setSelectedMins(m)}
+                  className={`btn-3d py-3 rounded-2xl border-2 border-b-4 font-black text-sm ${
+                    clampedMins === m
+                      ? 'bg-amber-400 border-amber-600 text-amber-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50'
+                  }`}
+                >
+                  {m} мин
+                  <span className="block text-[10px] opacity-75">🌰 {m}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Точная настройка шагом по 1 жёлудю */}
+            {progress.acorns > 0 && (
+              <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-3 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMins(m => Math.max(1, m - 1))}
+                  className="btn-3d w-10 h-10 rounded-xl bg-white border-b-2 border-slate-300 font-black text-lg"
+                >
+                  −
+                </button>
+                <div className="text-center">
+                  <div className="text-xl font-black text-slate-900">{clampedMins} минут</div>
+                  <div className="text-[11px] font-bold text-slate-500">спишется {clampedMins} 🌰</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMins(m => Math.min(progress.acorns, m + 1))}
+                  className="btn-3d w-10 h-10 rounded-xl bg-white border-b-2 border-slate-300 font-black text-lg"
+                >
+                  +
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={progress.acorns <= 0 || clampedMins <= 0}
+              onClick={() => onCreateTicket(clampedMins)}
+              className="btn-3d w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 border-b-4 border-orange-700 text-white font-black text-base sm:text-lg shadow-md disabled:opacity-40"
+            >
+              {progress.acorns > 0
+                ? `🎟️ Получить билетик на ${clampedMins} мин (за ${clampedMins} 🌰)`
+                : 'Пройди урок, чтобы накопить жёлуди!'}
+            </button>
+          </div>
+
+          {/* АКТИВНЫЕ БИЛЕТИКИ (ДЛЯ ПОКАЗА РОДИТЕЛЯМ) */}
+          <div className="space-y-3">
+            <h3 className="font-black text-base text-slate-800 flex items-center gap-2">
+              <span>🎟️ Активные билетики ({activeTickets.length})</span>
+              <span className="text-xs font-bold text-slate-400">— покажи этот экран родителям</span>
+            </h3>
+
+            {activeTickets.length === 0 ? (
+              <div className="bg-white rounded-3xl p-5 border-2 border-dashed border-slate-200 text-center text-sm font-bold text-slate-400">
+                Активных билетиков пока нет. Обменяй жёлуди выше, когда захочешь отдохнуть!
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {activeTickets.map(tkt => {
+                  const timer = tkt.timerEndsAt ? formatCountdown(tkt.timerEndsAt) : null;
+                  return (
+                    <div
+                      key={tkt.id}
+                      className="relative overflow-hidden bg-gradient-to-br from-amber-50 via-yellow-50 to-orange-50 rounded-3xl p-5 border-2 border-amber-400 shadow-md space-y-3 animate-pop"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-xs font-black">
+                            БИЛЕТИК ОТДЫХА №{tkt.code}
+                          </div>
+                          <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
+                            📱 {tkt.minutes} минут свободного времени
+                          </div>
+                          <div className="text-xs font-bold text-slate-600 mt-0.5">
+                            Ученик: <strong>{profile?.full_name || 'Грамотей'}</strong> · Выдан:{' '}
+                            {new Date(tkt.createdAt).toLocaleString('ru-RU', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </div>
+                        </div>
+                        <span className="text-3xl">🦉</span>
+                      </div>
+
+                      {/* Мягкий встроенный таймер отдыха */}
+                      {timer && (
+                        <div className={`p-3 rounded-2xl border text-center ${timer.finished ? 'bg-indigo-100 border-indigo-300 text-indigo-950' : 'bg-white/90 border-amber-300 text-slate-900'}`}>
+                          <div className="text-xs font-black uppercase tracking-wide text-slate-500">
+                            {timer.finished ? 'Время отдыха завершилось!' : 'Осталось свободного времени:'}
+                          </div>
+                          <div className="text-3xl font-black tracking-wider mt-0.5">{timer.text}</div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        {!tkt.timerEndsAt && (
+                          <button
+                            type="button"
+                            onClick={() => onStartTicketTimer(tkt.id)}
+                            className="btn-3d py-3 px-4 rounded-2xl bg-sky-500 border-b-4 border-sky-700 text-white font-black text-xs sm:text-sm"
+                          >
+                            ▶️ Запустить таймер ({tkt.minutes} мин)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onMarkTicketUsed(tkt)}
+                          className={`btn-3d py-3 px-4 rounded-2xl bg-emerald-500 border-b-4 border-emerald-700 text-white font-black text-xs sm:text-sm ${
+                            tkt.timerEndsAt ? 'sm:col-span-2' : ''
+                          }`}
+                        >
+                          ✅ Показано родителям · Использовано
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* ИСТОРИЯ ИСПОЛЬЗОВАННЫХ БИЛЕТИКОВ */}
+          {usedTickets.length > 0 && (
+            <div className="bg-white rounded-3xl p-5 border-2 border-slate-100 space-y-2.5">
+              <h4 className="font-black text-sm text-slate-500 uppercase">История использованных билетиков</h4>
+              <div className="divide-y divide-slate-100">
+                {usedTickets.slice(0, 10).map(tkt => (
+                  <div key={tkt.id} className="py-2.5 flex items-center justify-between text-xs font-bold">
+                    <div>
+                      <span className="font-black text-slate-800">Билетик №{tkt.code}</span> ·{' '}
+                      <span className="text-slate-600">{tkt.minutes} мин</span>
+                    </div>
+                    <span className="text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-black">
+                      Использован ✓
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ВКЛАДКА 2: УГОЩЕНИЯ */}
+      {tab === 'treats' && (
+        <div className="grid grid-cols-3 gap-3">
+          {OWL_TREATS.map(t => (
+            <div key={t.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 text-center space-y-2">
+              <div className="text-3xl">{t.emoji}</div>
+              <div className="font-black text-sm">{t.name}</div>
+              <div className="text-[11px] font-bold text-indigo-600">+{t.xp} опыта</div>
+              <button
+                onClick={() => onFeed(t)}
+                disabled={progress.acorns < t.price}
+                className="btn-3d w-full py-2 rounded-xl bg-amber-400 border-b-4 border-amber-600 text-amber-950 font-black text-xs disabled:opacity-40"
+              >
+                🌰 {t.price}
               </button>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
+
+      {/* ВКЛАДКА 3: НАРЯДЫ */}
+      {tab === 'wear' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {SHOP_ACCESSORIES.map(it => {
+            const owned = progress.ownedItems.includes(it.id);
+            const eq = progress.equippedItems.includes(it.id);
+            return (
+              <div key={it.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="text-3xl">{it.emoji}</span>
+                  <span className="font-black">{it.name}</span>
+                </div>
+                <button
+                  onClick={() => onBuyItem(it)}
+                  disabled={!owned && progress.acorns < it.price}
+                  className={`btn-3d px-4 py-2 rounded-xl font-black text-xs border-b-4 ${
+                    owned
+                      ? eq
+                        ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                        : 'bg-violet-500 border-violet-700 text-white'
+                      : 'bg-amber-400 border-amber-600 text-amber-950 disabled:opacity-40'
+                  }`}
+                >
+                  {owned ? (eq ? 'Снять' : 'Надеть') : `🌰 ${it.price}`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -1571,6 +1992,11 @@ function AdminScreen({ allModules, allTasks, cloudModules, onBack, onRefresh }) 
                             {analytics.delta !== null && (
                               <span className={`px-2.5 py-1 rounded-xl ${analytics.delta >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
                                 {analytics.delta >= 0 ? `Рост +${analytics.delta}%` : `Динамика ${analytics.delta}%`}
+                              </span>
+                            )}
+                            {analytics.totalTicketMinutes > 0 && (
+                              <span className="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-950 border border-amber-300">
+                                🎟️ Отдых: {analytics.totalTicketMinutes} мин {analytics.activeTicketMinutes > 0 ? `(активно: ${analytics.activeTicketMinutes} мин)` : '(все использованы)'}
                               </span>
                             )}
                           </div>
