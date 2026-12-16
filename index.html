@@ -4,19 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Грамотейка — умная платформа по русскому языку</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: { extend: { fontFamily: { sans: ['Nunito', 'system-ui', 'sans-serif'] } } }
     }
   </script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js"></script>
   <style>
     body { font-family: 'Nunito', system-ui, sans-serif; background-color: #FFFBF2; -webkit-tap-highlight-color: transparent; user-select: none; }
     @keyframes floatSlow { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
@@ -50,9 +48,23 @@
 const { useState, useEffect, useMemo } = React;
 
 // ============================================================================
-// 0. ПОДКЛЮЧЕНИЕ SUPABASE
+// 0. ПОДКЛЮЧЕНИЕ SUPABASE (С ПОДДЕРЖКОЙ ПРОКСИ ДЛЯ РАБОТЫ БЕЗ VPN)
 // ============================================================================
-const SUPABASE_URL = 'https://fvcemabzwunqzoqbizty.supabase.co';
+const DEFAULT_SUPABASE_URL = 'https://fvcemabzwunqzoqbizty.supabase.co';
+const PROXY_STORAGE_KEY = 'gramoteika_proxy_url';
+const PROFILE_CACHE_KEY = 'gramoteika_cached_profile_v1';
+
+function getActiveSupabaseUrl() {
+  try {
+    const custom = localStorage.getItem(PROXY_STORAGE_KEY);
+    if (custom && custom.trim().startsWith('http')) {
+      return custom.trim().replace(/[/]+$/, '');
+    }
+  } catch {}
+  return DEFAULT_SUPABASE_URL;
+}
+
+const SUPABASE_URL = getActiveSupabaseUrl();
 const SUPABASE_KEY = 'sb_publishable_-fOrGArfSFrTy8RXc-dMZA_3x4bsro_';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -720,20 +732,54 @@ function OwlMascot({ emotion = 'happy', equippedItems = [], size = 110, interact
 }
 
 // ============================================================================
-// 5. ЭКРАН ВХОДА
+// 5. ЭКРАН ВХОДА (С ДИАГНОСТИКОЙ СЕТИ И НАСТРОЙКОЙ ПРОКСИ БЕЗ VPN)
 // ============================================================================
 function AuthScreen({ onGuest }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [isNetworkError, setIsNetworkError] = useState(false);
+  const [showProxyBox, setShowProxyBox] = useState(() => SUPABASE_URL !== DEFAULT_SUPABASE_URL);
+  const [proxyInput, setProxyInput] = useState(() => (SUPABASE_URL !== DEFAULT_SUPABASE_URL ? SUPABASE_URL : ''));
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setLoading(true); setError('');
-    const { error: err } = await sb.auth.signInWithPassword({ email: email.trim(), password });
-    setLoading(false);
-    if (err) setError('Неверный email или пароль. Проверьте данные у преподавателя.');
+    setLoading(true);
+    setError('');
+    setIsNetworkError(false);
+    try {
+      const { error: err } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+      setLoading(false);
+      if (err) {
+        const msg = String(err.message || '').toLowerCase();
+        if (msg.includes('fetch') || msg.includes('network') || msg.includes('load failed') || err.status === 0) {
+          setIsNetworkError(true);
+          setShowProxyBox(true);
+          setError('Нет связи с сервером базы данных без VPN. Укажите адрес прокси-сервера ниже или временно включите VPN.');
+        } else {
+          setError('Неверный email или пароль. Проверьте данные у преподавателя.');
+        }
+      }
+    } catch {
+      setLoading(false);
+      setIsNetworkError(true);
+      setShowProxyBox(true);
+      setError('Сервер базы данных заблокирован провайдером без VPN. Вставьте адрес прокси-сервера ниже.');
+    }
+  };
+
+  const handleSaveProxy = (e) => {
+    e.preventDefault();
+    const cleaned = proxyInput.trim().replace(/[/]+$/, '');
+    try {
+      if (cleaned && cleaned.startsWith('http')) {
+        localStorage.setItem(PROXY_STORAGE_KEY, cleaned);
+      } else {
+        localStorage.removeItem(PROXY_STORAGE_KEY);
+      }
+    } catch {}
+    window.location.reload();
   };
 
   return (
@@ -756,17 +802,54 @@ function AuthScreen({ onGuest }) {
             <input type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••"
               className="w-full mt-1 px-4 py-3 rounded-2xl border-2 border-slate-200 focus:border-sky-400 focus:outline-none font-bold" />
           </div>
-          {error && <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold">{error}</div>}
+          {error && (
+            <div className={`p-3 rounded-2xl border text-sm font-bold ${isNetworkError ? 'bg-rose-50 border-rose-300 text-rose-900' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+              {error}
+            </div>
+          )}
           <button type="submit" disabled={loading}
             className="btn-3d w-full py-4 rounded-2xl bg-sky-500 border-b-4 border-sky-700 hover:bg-sky-600 text-white font-black text-lg disabled:opacity-60">
             {loading ? 'Входим...' : 'Войти в класс'}
           </button>
         </form>
 
-        <div className="pt-2 border-t border-slate-100 text-center">
-          <button type="button" onClick={onGuest} className="text-xs font-extrabold text-slate-400 hover:text-sky-600 underline">
-            Открыть локально без входа
-          </button>
+        {/* Блок настройки прокси для работы без VPN */}
+        <div className="pt-2 border-t border-slate-100 space-y-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={() => setShowProxyBox(v => !v)}
+              className="font-extrabold text-indigo-600 hover:text-indigo-800"
+            >
+              ⚙️ {showProxyBox ? 'Скрыть настройку без VPN' : 'Вход без VPN (настроить прокси)'}
+            </button>
+            <button type="button" onClick={onGuest} className="font-extrabold text-slate-400 hover:text-sky-600 underline">
+              Локально без входа
+            </button>
+          </div>
+
+          {showProxyBox && (
+            <form onSubmit={handleSaveProxy} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="text-[11px] font-bold text-slate-600 leading-snug">
+                Вставьте адрес вашего прокси (например, <code className="text-indigo-700">https://gramoteika-api.deno.dev</code>), чтобы вход работал без VPN:
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="url"
+                  value={proxyInput}
+                  onChange={e => setProxyInput(e.target.value)}
+                  placeholder="https://...deno.dev"
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black hover:bg-indigo-700"
+                >
+                  Сохранить
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </div>
@@ -780,7 +863,13 @@ function App() {
   const [authReady, setAuthReady] = useState(false);
   const [session, setSession] = useState(null);
   const [guestMode, setGuestMode] = useState(false);
-  const [profile, setProfile] = useState(null);
+  const [profile, setProfile] = useState(() => {
+    try {
+      const cached = localStorage.getItem(PROFILE_CACHE_KEY);
+      return cached ? JSON.parse(cached) : null;
+    } catch { return null; }
+  });
+  const [cloudOffline, setCloudOffline] = useState(false);
 
   const [cloudModules, setCloudModules] = useState([]);
   const [cloudTasks, setCloudTasks] = useState([]);
@@ -819,18 +908,47 @@ function App() {
 
   const refreshCloudData = async (uid) => {
     if (!uid) return;
-    const [pRes, mRes, tRes, cpRes, cprRes] = await Promise.all([
-      sb.from('profiles').select('*').eq('id', uid).maybeSingle(),
-      sb.from('modules').select('*').order('created_at', { ascending: true }),
-      sb.from('tasks').select('*').order('created_at', { ascending: true }),
-      sb.from('checkpoints').select('*').eq('is_active', true).order('created_at', { ascending: false }),
-      sb.from('checkpoint_results').select('*').eq('student_id', uid).order('completed_at', { ascending: false })
-    ]);
-    if (pRes.data) setProfile(pRes.data);
-    if (mRes.data) setCloudModules(mRes.data);
-    if (tRes.data) setCloudTasks(tRes.data);
-    if (cpRes.data) setCheckpoints(cpRes.data);
-    if (cprRes.data) setMyCheckpointResults(cprRes.data);
+    try {
+      const [pRes, mRes, tRes, cpRes, cprRes] = await Promise.all([
+        sb.from('profiles').select('*').eq('id', uid).maybeSingle(),
+        sb.from('modules').select('*').order('created_at', { ascending: true }),
+        sb.from('tasks').select('*').order('created_at', { ascending: true }),
+        sb.from('checkpoints').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+        sb.from('checkpoint_results').select('*').eq('student_id', uid).order('completed_at', { ascending: false })
+      ]);
+      if (pRes.error) {
+        setCloudOffline(true);
+      } else {
+        setCloudOffline(false);
+      }
+      if (pRes.data) {
+        setProfile(pRes.data);
+        try { localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(pRes.data)); } catch {}
+      }
+      if (mRes.data) setCloudModules(mRes.data);
+      if (tRes.data) setCloudTasks(tRes.data);
+      if (cpRes.data) setCheckpoints(cpRes.data);
+      if (cprRes.data) setMyCheckpointResults(cprRes.data);
+    } catch {
+      setCloudOffline(true);
+    }
+  };
+
+  // Мгновенный выход даже при отсутствии связи с сервером (без зависания без VPN)
+  const handleLogout = async () => {
+    OwlVoice.stop();
+    try { await sb.auth.signOut({ scope: 'local' }); } catch {}
+    try {
+      localStorage.removeItem(PROFILE_CACHE_KEY);
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('sb-')) localStorage.removeItem(k);
+      });
+    } catch {}
+    setSession(null);
+    setProfile(null);
+    setGuestMode(false);
+    setCloudOffline(false);
+    setScreen('home');
   };
 
   useEffect(() => {
@@ -1104,7 +1222,11 @@ function App() {
                 <div>
                   <h1 className="text-xl font-black leading-none">Грамотейка</h1>
                   <span className="text-xs font-extrabold text-slate-500">
-                    {profile ? `${profile.full_name} · ${profile.grade}` : 'Локальный режим'}
+                    {profile
+                      ? `${profile.full_name} · ${profile.grade}${cloudOffline ? ' (нет связи с облаком — включите прокси или VPN)' : ''}`
+                      : session
+                      ? 'Вход выполнен (нет связи с облаком)'
+                      : 'Локальный режим'}
                   </span>
                 </div>
               </div>
@@ -1126,8 +1248,9 @@ function App() {
                 <button onClick={() => setProgress(p => ({ ...p, soundEnabled: !p.soundEnabled }))} className="p-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-600">
                   {progress.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
                 </button>
-                <button onClick={() => { if (session) sb.auth.signOut(); else setGuestMode(false); }} className="p-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-500 hover:text-rose-600" title="Выйти">
+                <button onClick={handleLogout} className="btn-3d px-3 py-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-600 hover:text-rose-600 hover:border-rose-200 flex items-center gap-1.5 text-xs font-black" title="Выйти из аккаунта">
                   <LogOut className="w-4 h-4" />
+                  <span>Выйти</span>
                 </button>
               </div>
             </header>
