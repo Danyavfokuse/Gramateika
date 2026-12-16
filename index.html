@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Грамотейка — умная платформа по русскому языку</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: { fontFamily: { sans: ['Nunito', 'system-ui', 'sans-serif'] } } }
+    }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { font-family: 'Nunito', system-ui, sans-serif; background-color: #FFFBF2; -webkit-tap-highlight-color: transparent; user-select: none; }
+    @keyframes floatSlow { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    @keyframes wiggle { 0%,100% { transform: rotate(0) scale(1); } 25% { transform: rotate(-7deg) scale(1.06); } 75% { transform: rotate(7deg) scale(1.06); } }
+    @keyframes popIn { 0% { opacity: 0; transform: scale(0.9) translateY(6px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+    @keyframes heartFloat { 0% { opacity: 1; transform: translateY(0) scale(0.8); } 100% { opacity: 0; transform: translateY(-44px) scale(1.3); } }
+    .animate-float { animation: floatSlow 3.2s ease-in-out infinite; }
+    .animate-wiggle { animation: wiggle 0.45s ease-in-out; }
+    .animate-pop { animation: popIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .animate-heart { animation: heartFloat 0.9s ease-out forwards; }
+    .btn-3d { transition: transform 0.1s ease, background-color 0.15s ease; }
+    .btn-3d:active:not(:disabled) { transform: translateY(3px); }
+  </style>
+</head>
+<body class="bg-[#FFFBF2] text-slate-800 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+const { useState, useEffect, useMemo } = React;
+
+// ============================================================================
+// 0. ПОДКЛЮЧЕНИЕ SUPABASE
+// ============================================================================
+const SUPABASE_URL = 'https://fvcemabzwunqzoqbizty.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_-fOrGArfSFrTy8RXc-dMZA_3x4bsro_';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ============================================================================
+// 1. АКУСТИКА (СТИЛЬ BMW i8) И ГОЛОС СОВЁНКА
+// ============================================================================
+const SoundFX = (() => {
+  let ctx = null, bus = null;
+  const getEngine = () => {
+    if (typeof window === 'undefined') return null;
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      const master = ctx.createGain(); master.gain.value = 0.88;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+      const delay = ctx.createDelay(0.6); delay.delayTime.value = 0.16;
+      const fb = ctx.createGain(); fb.gain.value = 0.24;
+      const wet = ctx.createGain(); wet.gain.value = 0.26;
+      lp.connect(master); lp.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(master); master.connect(ctx.destination);
+      bus = lp;
+    }
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return { ctx, bus };
+  };
+  const playVelvet = (freq, delay, dur, vol = 0.12, ratio = 2.0) => {
+    try {
+      const e = getEngine(); if (!e) return;
+      const { ctx: c, bus: b } = e; const t0 = c.currentTime + delay;
+      [0, 1.2].forEach((dt, i) => {
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = 'sine'; o.frequency.setValueAtTime(freq + dt, t0);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(i === 0 ? vol : vol * 0.45, t0 + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        o.connect(g); g.connect(b); o.start(t0); o.stop(t0 + dur + 0.05);
+      });
+      const o2 = c.createOscillator(), g2 = c.createGain();
+      o2.type = 'triangle'; o2.frequency.setValueAtTime(freq * ratio, t0);
+      g2.gain.setValueAtTime(0.0001, t0); g2.gain.linearRampToValueAtTime(vol * 0.15, t0 + 0.015);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.42);
+      o2.connect(g2); g2.connect(b); o2.start(t0); o2.stop(t0 + dur * 0.46 + 0.04);
+    } catch {}
+  };
+  return {
+    tap: (on) => on && playVelvet(587.33, 0, 0.08, 0.06, 1.5),
+    success: (on) => {
+      if (!on) return;
+      playVelvet(523.25, 0.0, 0.46, 0.11); playVelvet(659.25, 0.08, 0.5, 0.10);
+      playVelvet(783.99, 0.16, 0.65, 0.12); playVelvet(1046.5, 0.26, 0.75, 0.07);
+    },
+    hint: (on) => {
+      if (!on) return;
+      playVelvet(554.37, 0.0, 0.55, 0.10); playVelvet(369.99, 0.01, 0.6, 0.08);
+      playVelvet(440.00, 0.24, 0.75, 0.10); playVelvet(329.63, 0.25, 0.8, 0.08);
+    },
+    fanfare: (on) => {
+      if (!on) return;
+      [523.25, 659.25, 783.99, 987.77, 1046.5].forEach((f, i) => playVelvet(f, i * 0.085, 0.68, 0.10));
+    },
+    owlHoot: (on) => {
+      try {
+        if (!on) return;
+        const e = getEngine(); if (!e) return;
+        const { ctx: c, bus: b } = e;
+        const syl = (d, f1, f2, f3, dur, v) => {
+          const t0 = c.currentTime + d, o = c.createOscillator(), g = c.createGain();
+          o.type = 'sine'; o.frequency.setValueAtTime(f1, t0);
+          o.frequency.exponentialRampToValueAtTime(f2, t0 + dur * 0.45);
+          o.frequency.exponentialRampToValueAtTime(f3, t0 + dur);
+          g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(v, t0 + dur * 0.25);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+          o.connect(g); g.connect(b); o.start(t0); o.stop(t0 + dur + 0.03);
+        };
+        syl(0.00, 560, 740, 620, 0.095, 0.10);
+        syl(0.11, 610, 810, 670, 0.095, 0.11);
+        syl(0.24, 480, 600, 520, 0.160, 0.09);
+      } catch {}
+    }
+  };
+})();
+
+const OwlVoice = (() => {
+  let cached = null, timer = null;
+  const pick = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const ru = (window.speechSynthesis.getVoices() || []).filter(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
+    if (!ru.length) return null;
+    for (const n of ['google русский', 'milena', 'svetlana', 'irina', 'tatyana', 'alena']) {
+      const f = ru.find(v => v.name.toLowerCase().includes(n));
+      if (f) return f;
+    }
+    return ru[0];
+  };
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = () => { cached = pick(); };
+  const clean = (t) => String(t || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/→/g, ', это ').replace(/·/g, '. ').replace(/—/g, ', ').replace(/«|»/g, '')
+    .replace(/ЖИ–ШИ/g, 'жи, ши').replace(/ЧА–ЩА/g, 'ча, ща').replace(/ЧУ–ЩУ/g, 'чу, щу')
+    .replace(/ЧК–ЧН/g, 'чэ ка, чэ эн').replace(/ЛАГ\/ЛОЖ/g, 'лаг и лож').replace(/РАСТ\/РОС/g, 'раст и рос')
+    .replace(/ПРЕ-\/ПРИ-/g, 'пре и при').replace(/О\/Ё/g, 'о или ё').replace(/-ТСЯ/g, 'тся').replace(/-ТЬСЯ/g, 'ться')
+    .replace(/\b[Ъъ]\b/g, 'твёрдый знак').replace(/\b[Ьь]\b/g, 'мягкий знак')
+    .replace(/\.\./g, ' ').replace(/\+/g, 'плюс ').replace(/\s+/g, ' ').trim();
+  const stop = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    try { if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+  };
+  const speak = (text, on = true, { emotion = 'normal', delayMs = 0 } = {}) => {
+    try {
+      if (!on || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const c = clean(text); if (!c) return;
+      stop();
+      const run = () => {
+        const v = cached || pick(); if (v) cached = v;
+        const u = new SpeechSynthesisUtterance(c);
+        u.lang = 'ru-RU'; if (v) u.voice = v;
+        u.pitch = emotion === 'celebrating' ? 1.28 : emotion === 'encouraging' ? 1.18 : 1.24;
+        u.rate = emotion === 'encouraging' ? 0.91 : 0.95;
+        u.volume = 0.95;
+        window.speechSynthesis.speak(u);
+      };
+      if (delayMs > 0) timer = setTimeout(run, delayMs); else run();
+    } catch {}
+  };
+  return { speak, stop };
+})();
+
+// ============================================================================
+// 2. SVG-ИКОНКИ
+// ============================================================================
+const Ico = ({ className = "w-5 h-5", children }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" className={className}>{children}</svg>
+);
+const Star = (p) => <Ico {...p}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></Ico>;
+const Flame = (p) => <Ico {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></Ico>;
+const Sparkles = (p) => <Ico {...p}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></Ico>;
+const BookOpen = (p) => <Ico {...p}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></Ico>;
+const HomeIcon = (p) => <Ico {...p}><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></Ico>;
+const ShieldCheck = (p) => <Ico {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></Ico>;
+const ArrowLeft = (p) => <Ico {...p}><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></Ico>;
+const RotateCcw = (p) => <Ico {...p}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></Ico>;
+const CheckCircle2 = (p) => <Ico {...p}><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></Ico>;
+const Lightbulb = (p) => <Ico {...p}><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></Ico>;
+const ChevronRight = (p) => <Ico {...p}><path d="m9 18 6-6-6-6"/></Ico>;
+const Zap = (p) => <Ico {...p}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></Ico>;
+const Volume2 = (p) => <Ico {...p}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></Ico>;
+const VolumeX = (p) => <Ico {...p}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></Ico>;
+const LogOut = (p) => <Ico {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></Ico>;
+const ClipboardCheck = (p) => <Ico {...p}><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></Ico>;
+const Plus = (p) => <Ico {...p}><path d="M5 12h14"/><path d="M12 5v14"/></Ico>;
+const Trash2 = (p) => <Ico {...p}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></Ico>;
+
+// ============================================================================
+// 3. БАЗОВАЯ ПРОГРАММА (1–5 КЛАСС) + ДОМИК СОВЁНКА
+// ============================================================================
+const BUILTIN_MODULES = [
+  {
+    id: 'mod_1_2_a', grade: '1–2 класс', lessonNumber: 'Урок 1',
+    title: 'Тайны букв, ЖИ–ШИ, ЧА–ЩА и ЧУ–ЩУ', subtitle: 'Буквы-невидимки и сочетания шипящих',
+    color: 'from-emerald-400 to-teal-500', shadowColor: 'border-emerald-600', badgeBg: 'bg-emerald-100 text-emerald-800', icon: '🌱',
+    introCard: { title: 'Секрет урока', text: 'Буквы Ъ и Ь звуков не обозначают, а шипящие Ж, Ш, Ч, Щ дружат только со своими гласными.', formula: 'ЖИ–ШИ → И · ЧА–ЩА → А · ЧУ–ЩУ → У' },
+    teachOwl: {
+      question: 'Подскажи, почему в слове «живёт» пишем И, а в слове «чайка» — А?',
+      options: [
+        { id: 'a', label: 'ЖИ–ШИ всегда пишутся с И, а ЧА–ЩА — с А!', isCorrect: true },
+        { id: 'b', label: 'Потому что на них падает ударение.', isCorrect: false }
+      ],
+      thanks: 'Точно! Теперь запомнил навсегда. Отличное объяснение!'
+    },
+    tasks: [
+      { id: 'm1_t1', type: 'choice', ruleTag: 'Буквы Ъ и Ь', prompt: 'Какие буквы не обозначают звуков?',
+        options: [{ id: 'a', label: 'ъ и ь', isCorrect: true }, { id: 'b', label: 'а и о', isCorrect: false }, { id: 'c', label: 'й и ы', isCorrect: false }],
+        socraticHint: 'Какие две буквы невозможно произнести отдельно?', praise: 'Точно в цель! Отличное языковое чутьё!',
+        rule: 'Буквы Ъ и Ь звуков не обозначают — они помогают правильно читать соседние буквы.' },
+      { id: 'm1_t2', type: 'choice', ruleTag: 'Сочетания ЧА–ЩА', prompt: 'В каких словах пишется сочетание ЧА?',
+        options: [{ id: 'a', label: 'только в слове «чашка»', isCorrect: false }, { id: 'b', label: 'только в слове «чайка»', isCorrect: false }, { id: 'c', label: 'и в «чашка», и в «чайка»', isCorrect: true }],
+        socraticHint: 'Прислушайся к началу обоих слов: какая буква всегда стоит после Ч?', praise: 'Замечательная внимательность! Ты проверил оба слова.',
+        rule: 'ЧА–ЩА всегда пиши с буквой А, а ЧУ–ЩУ — с буквой У.' },
+      { id: 'm1_t3', type: 'choice', ruleTag: 'Сочетания ЧУ–ЩУ', prompt: 'Вставь пропущенную букву в слово:', highlightWord: 'щ..ка',
+        options: [{ id: 'a', label: 'у', isCorrect: true }, { id: 'b', label: 'ю', isCorrect: false }],
+        socraticHint: 'Звук [щ’] всегда мягкий — ему хватает простой буквы У.', praise: 'Блестяще! Правило ЧУ–ЩУ сработало безотказно.',
+        rule: 'Сочетания ЧУ–ЩУ всегда пишутся с буквой У: щука, чудо.' },
+      { id: 'm1_t5', type: 'buckets', ruleTag: 'ЖИ–ШИ и ЧА–ЩА', prompt: 'Распредели слова по корзинам:',
+        buckets: [{ id: 'b_a', label: 'Буква А (ЧА–ЩА)', color: 'bg-amber-100 border-amber-300 text-amber-900' }, { id: 'b_i', label: 'Буква И (ЖИ–ШИ)', color: 'bg-sky-100 border-sky-300 text-sky-900' }],
+        items: [{ id: 'i1', text: 'ч..шка', bucketId: 'b_a', resolved: 'чашка' }, { id: 'i2', text: 'рощ..', bucketId: 'b_a', resolved: 'роща' }, { id: 'i3', text: 'еж..', bucketId: 'b_i', resolved: 'ежи' }, { id: 'i4', text: 'маш..на', bucketId: 'b_i', resolved: 'машина' }],
+        socraticHint: 'После Ж и Ш пиши И, после Ч и Щ — А.', praise: 'Системный подход! Все слова в нужных корзинах.',
+        rule: 'ЖИ–ШИ пиши с И, ЧА–ЩА пиши с А!' },
+      { id: 'm1_t6', type: 'find_error', ruleTag: 'ЖИ–ШИ', prompt: 'Найди слово с ошибкой в предложении:',
+        words: ['Рыжая', 'белка', 'жывёт', 'в', 'тёплом', 'дупле.'], errorIndex: 2, correction: 'живёт',
+        socraticHint: 'В каком слове после Ж спряталась буква Ы?', praise: 'Глаз-алмаз! Ты сработал как настоящий редактор.',
+        rule: 'ЖИ–ШИ всегда пиши с буквой И: живёт.' },
+      { id: 'm1_t8', type: 'choice', ruleTag: 'Заглавная буква', prompt: 'В какой строке все слова написаны верно?',
+        options: [{ id: 'a', label: 'город москва, река Волга', isCorrect: false }, { id: 'b', label: 'город Москва, река Волга', isCorrect: true }, { id: 'c', label: 'Город Москва, Река Волга', isCorrect: false }],
+        socraticHint: 'Имена собственные (названия городов и рек) пишутся с заглавной буквы.', praise: 'Отлично! Ты точно отделил общее слово от имени собственного.',
+        rule: 'Названия городов, рек, имена и клички пишутся с заглавной буквы.' }
+    ]
+  },
+  {
+    id: 'mod_1_2_b', grade: '1–2 класс', lessonNumber: 'Урок 2',
+    title: 'Безударные гласные, парные согласные и Ь', subtitle: 'Проверочные слова, перенос и ЧК–ЧН',
+    color: 'from-teal-400 to-cyan-500', shadowColor: 'border-teal-600', badgeBg: 'bg-teal-100 text-teal-800', icon: '🧭',
+    introCard: { title: 'Секрет урока', text: 'Чтобы раскрыть безударную гласную или парную согласную, позови на помощь проверочное слово!', formula: 'в..да́ → во́ды · ду.. → дубы́ · ЧК–ЧН без Ь' },
+    tasks: [
+      { id: 'm1_t4', type: 'choice', ruleTag: 'Безударная гласная', prompt: 'Как проверить безударную гласную в слове «в..да»?',
+        options: [{ id: 'a', label: 'во́ды', isCorrect: true }, { id: 'b', label: 'води́ть', isCorrect: false }, { id: 'c', label: 'води́ть и во́ды', isCorrect: false }],
+        socraticHint: 'Подумай о смысле и ударении: «водить» — не однокоренное слову «вода».', praise: 'Мудрое решение! Ты проверил и смысл, и ударение.',
+        rule: 'Подбери однокоренное слово с ударением на нужную гласную: вода — во́ды.' },
+      { id: 'm1_t9', type: 'buckets', ruleTag: 'Парные согласные', prompt: 'Подбери проверку и разложи слова: Б или П?',
+        buckets: [{ id: 'b_b', label: 'Пишем Б (...бы)', color: 'bg-emerald-100 border-emerald-300 text-emerald-900' }, { id: 'b_p', label: 'Пишем П (...пы)', color: 'bg-violet-100 border-violet-300 text-violet-900' }],
+        items: [{ id: 'i1', text: 'гри..', bucketId: 'b_b', resolved: 'гриб' }, { id: 'i2', text: 'су..', bucketId: 'b_p', resolved: 'суп' }, { id: 'i3', text: 'зу..', bucketId: 'b_b', resolved: 'зуб' }, { id: 'i4', text: 'сно..', bucketId: 'b_p', resolved: 'сноп' }],
+        socraticHint: 'Измени слово на «много»: грибы, супы, зубы, снопы.', praise: 'Метод «один — много» работает безотказно!',
+        rule: 'Измени слово так, чтобы после согласной стояла гласная: гриб — грибы.' },
+      { id: 'm1_t10', type: 'choice', ruleTag: 'Перенос слов', prompt: 'Какое слово разделено для переноса ПРАВИЛЬНО?',
+        options: [{ id: 'a', label: 'я-ма', isCorrect: false }, { id: 'b', label: 'май-ка', isCorrect: true }, { id: 'c', label: 'ма-йка', isCorrect: false }],
+        socraticHint: 'Одну букву не оставляют на строке, а Й не отрывают от гласной.', praise: 'Верно! Ты отлично знаешь границы переноса.',
+        rule: 'Слова переносят по слогам; Й, Ь, Ъ не отрывают от предыдущей буквы: май-ка.' },
+      { id: 'm1_t11', type: 'find_error', ruleTag: 'ЧК–ЧН без Ь', prompt: 'Найди слово с ошибкой в предложении:',
+        words: ['У', 'нашей', 'дочьки', 'живёт', 'весёлый', 'воробей.'], errorIndex: 2, correction: 'дочки',
+        socraticHint: 'Поищи сочетание ЧК — нужен ли там мягкий знак?', praise: 'Здорово! Ты заметил лишний мягкий знак в ЧК.',
+        rule: 'В сочетаниях ЧК, ЧН, ЩН мягкий знак не пишется: дочка, ночной.' }
+    ]
+  },
+  {
+    id: 'mod_3_4_a', grade: '3–4 класс', lessonNumber: 'Урок 1',
+    title: 'Состав слова, Ъ и непроизносимые согласные', subtitle: 'Конструктор морфем и слова-ловушки',
+    color: 'from-sky-400 to-blue-500', shadowColor: 'border-blue-600', badgeBg: 'bg-sky-100 text-sky-800', icon: '🚀',
+    introCard: { title: 'Секрет урока', text: 'Слово состоит из морфем (приставка, корень, суффикс). Разделительный Ъ стоит после приставки, а непроизносимые согласные проверяем однокоренными словами.', formula: 'подъезд (приставка + Ъ) · соЛнце → соЛнышко' },
+    tasks: [
+      { id: 'm2_t1', type: 'choice', ruleTag: 'Имя прилагательное', prompt: 'Что обозначает имя прилагательное?',
+        options: [{ id: 'a', label: 'предмет', isCorrect: false }, { id: 'b', label: 'признак предмета', isCorrect: true }, { id: 'c', label: 'действие предмета', isCorrect: false }],
+        socraticHint: 'Прилагательное «прилагается» к предмету, чтобы описать, какой он.', praise: 'Верно! Ты связал название части речи с её смыслом.',
+        rule: 'Имя прилагательное обозначает признак предмета (какой? какая? какое?).' },
+      { id: 'm2_t4', type: 'morpheme', ruleTag: 'Состав слова', prompt: 'Собери «подснежник»: приставка + корень + суффикс',
+        targetSequence: ['p1', 'r1', 's1'],
+        pieces: [
+          { id: 'p1', text: 'под-', part: 'приставка', color: 'bg-violet-100 border-violet-300 text-violet-900' },
+          { id: 'r1', text: 'снеж', part: 'корень', color: 'bg-emerald-100 border-emerald-300 text-emerald-900' },
+          { id: 's1', text: '-ник', part: 'суффикс', color: 'bg-amber-100 border-amber-300 text-amber-900' },
+          { id: 'p2', text: 'пере-', part: 'приставка', color: 'bg-violet-100 border-violet-300 text-violet-900' }
+        ],
+        socraticHint: 'Цветок растёт ПОД СНЕГОМ: что впереди, что в центре?', praise: 'Отличная сборка слова по морфемам!',
+        rule: 'под- (приставка) + снеж (корень) + -ник (суффикс).' },
+      { id: 'm2_t9', type: 'choice', ruleTag: 'Разделительный Ъ', prompt: 'В каком слове нужен разделительный твёрдый знак (Ъ)?',
+        options: [{ id: 'a', label: 'под..езд', isCorrect: true }, { id: 'b', label: 'в..юга', isCorrect: false }, { id: 'c', label: 'лист..я', isCorrect: false }],
+        socraticHint: 'Ъ пишется только после приставки на согласный.', praise: 'Точный разбор! После приставки ПОД- пишем Ъ.',
+        rule: 'Разделительный Ъ пишется после приставок на согласный перед Е, Ё, Ю, Я: подъезд.' },
+      { id: 'm2_t10', type: 'buckets', ruleTag: 'Непроизносимые согласные', prompt: 'Есть ли непроизносимая буква? Разложи по корзинам:',
+        buckets: [{ id: 'has_t', label: 'Пишем букву', color: 'bg-emerald-100 border-emerald-300 text-emerald-900' }, { id: 'no_t', label: 'Буквы нет', color: 'bg-amber-100 border-amber-300 text-amber-900' }],
+        items: [{ id: 'i1', text: 'звёз..ный', bucketId: 'has_t', resolved: 'звёздный' }, { id: 'i2', text: 'опас..ный', bucketId: 'no_t', resolved: 'опасный' }, { id: 'i3', text: 'грус..ный', bucketId: 'has_t', resolved: 'грустный' }, { id: 'i4', text: 'чудес..ный', bucketId: 'no_t', resolved: 'чудесный' }],
+        socraticHint: 'Проверь: опасен (нет Т), звезда (есть Д), грусть (есть Т), чудеса (нет Т).', praise: 'Браво! Ты не попался на слова-ловушки!',
+        rule: 'Проверяй однокоренным словом: звёздный — звезда, но опасный — опасен.' },
+      { id: 'm2_t11', type: 'find_error', ruleTag: 'Непроизносимые согласные', prompt: 'Найди слово с ошибкой:',
+        words: ['Сегодня', 'выдался', 'радосный', 'и', 'солнечный', 'день.'], errorIndex: 2, correction: 'радостный',
+        socraticHint: 'Проверь словом «радость» — какая буква пропала?', praise: 'Безупречно! Проверочное слово «радость» открыло букву Т.',
+        rule: 'Радость — радостный.' }
+    ]
+  },
+  {
+    id: 'mod_3_4_b', grade: '3–4 класс', lessonNumber: 'Урок 2',
+    title: 'Падежи, склонения, -ТСЯ/-ТЬСЯ и запятые', subtitle: 'Главная грамматика 4 класса',
+    color: 'from-indigo-400 to-violet-500', shadowColor: 'border-indigo-600', badgeBg: 'bg-indigo-100 text-indigo-800', icon: '🎯',
+    introCard: { title: 'Секрет урока', text: 'У существительных 6 падежей и 3 склонения. А выбор -ТСЯ или -ТЬСЯ решается вопросом: есть Ь в вопросе — пиши Ь в глаголе!', formula: 'что делатЬ? → учитЬся · что делает? → учится' },
+    tasks: [
+      { id: 'm2_t2', type: 'choice', ruleTag: '-ТСЯ и -ТЬСЯ', prompt: 'В каком случае пишется мягкий знак: «учит..ся»?',
+        options: [{ id: 'a', label: 'что делает? → учится', isCorrect: false }, { id: 'b', label: 'что делать? → учиться', isCorrect: true }, { id: 'c', label: 'в обоих случаях', isCorrect: false }],
+        socraticHint: 'Посмотри, в каком вопросе на конце стоит буква Ь.', praise: 'Именно так! Вопрос работает как зеркало.',
+        rule: '«Что делатЬ?» → -ТЬСЯ. «Что делает?» → -ТСЯ.' },
+      { id: 'm2_t3', type: 'choice', ruleTag: 'Падежи', prompt: 'Какой падеж отвечает на вопросы «кого? чего?»?',
+        options: [{ id: 'a', label: 'Именительный', isCorrect: false }, { id: 'b', label: 'Родительный', isCorrect: true }, { id: 'c', label: 'Винительный', isCorrect: false }],
+        socraticHint: 'Подставь слово-помощник «НЕТ»: нет кого? чего?', praise: 'Точно! Это Родительный падеж.',
+        rule: 'Родительный падеж: нет (кого? чего?).' },
+      { id: 'm2_t5', type: 'choice', ruleTag: 'Однородные члены', prompt: 'В каком предложении есть однородные члены?',
+        options: [{ id: 'a', label: 'Дети играют во дворе.', isCorrect: false }, { id: 'b', label: 'Дети бегают, прыгают и смеются.', isCorrect: true }, { id: 'c', label: 'Мальчик читает книгу.', isCorrect: false }],
+        socraticHint: 'Найди перечисление нескольких действий одного героя.', praise: 'Отлично! Бегают, прыгают и смеются — однородные сказуемые.',
+        rule: 'Однородные члены отвечают на один вопрос и относятся к одному слову.' },
+      { id: 'm2_t6', type: 'buckets', ruleTag: 'Склонения', prompt: 'Распредели существительные по 3 склонениям:',
+        buckets: [{ id: 'skl1', label: '1-е скл.', color: 'bg-rose-100 border-rose-300 text-rose-900' }, { id: 'skl2', label: '2-е скл.', color: 'bg-sky-100 border-sky-300 text-sky-900' }, { id: 'skl3', label: '3-е скл.', color: 'bg-violet-100 border-violet-300 text-violet-900' }],
+        items: [{ id: 'i1', text: 'мама', bucketId: 'skl1', resolved: 'мама' }, { id: 'i2', text: 'стол', bucketId: 'skl2', resolved: 'стол' }, { id: 'i3', text: 'окно', bucketId: 'skl2', resolved: 'окно' }, { id: 'i4', text: 'ночь', bucketId: 'skl3', resolved: 'ночь' }],
+        socraticHint: '1-е: на -а/-я; 2-е: м.р. без оконч. и ср.р. на -о/-е; 3-е: ж.р. с Ь.', praise: 'Превосходная классификация!',
+        rule: 'В русском языке 3 склонения: мама (1), стол/окно (2), ночь (3).' },
+      { id: 'm2_t7', type: 'find_error', ruleTag: '-ТСЯ и -ТЬСЯ', prompt: 'Найди слово с ошибкой:',
+        words: ['Котёнок', 'любит', 'грется', 'на', 'тёплом', 'подоконнике.'], errorIndex: 2, correction: 'греться',
+        socraticHint: 'Задай вопрос: любит (что делатЬ?)...', praise: 'Вот это навык! Правило вопроса сработало идеально.',
+        rule: 'Любит (что делатЬ?) греться — пишем -ТЬСЯ.' }
+    ]
+  },
+  {
+    id: 'mod_5_a', grade: '5 класс', lessonNumber: 'Урок 1',
+    title: 'Чередования ЛАГ/ЛОЖ, РАСТ/РОС и приставки З/С', subtitle: 'Корни с чередованием и звонкие/глухие',
+    color: 'from-violet-500 to-purple-600', shadowColor: 'border-purple-700', badgeBg: 'bg-violet-100 text-violet-800', icon: '🦉',
+    introCard: { title: 'Секрет урока', text: 'Корни с чередованием нельзя проверять ударением — гласная зависит от следующей согласной.', formula: 'ЛАГ/ЛОЖ · РАСТ, РАЩ/РОС · З перед звонким, С перед глухим' },
+    tasks: [
+      { id: 'm3_t1', type: 'choice', ruleTag: 'ЛАГ/ЛОЖ', prompt: 'Вставь букву в корень:', highlightWord: 'предл..жить',
+        options: [{ id: 'a', label: 'а', isCorrect: false }, { id: 'b', label: 'о', isCorrect: true }],
+        socraticHint: 'Перед Г пишем А, перед Ж пишем О.', praise: 'Безупречная логика!',
+        rule: 'В корне ЛАГ/ЛОЖ перед Ж пишется О: предложить.' },
+      { id: 'm3_t2', type: 'choice', ruleTag: 'РАСТ/РОС (искл.)', prompt: 'Слово-исключение! Вставь букву:', highlightWord: 'р..сток',
+        options: [{ id: 'a', label: 'а', isCorrect: false }, { id: 'b', label: 'о', isCorrect: true }],
+        socraticHint: 'Это исключение из правила РАСТ/РОС.', praise: 'Браво! Ты распознал слово-исключение.',
+        rule: 'Исключения: росток, Ростов, Ростислав, ростовщик, отрасль.' },
+      { id: 'm3_t3', type: 'buckets', ruleTag: 'Приставки З/С', prompt: 'Распредели слова по корзинам:',
+        buckets: [{ id: 'z', label: 'З (перед звонким)', color: 'bg-emerald-100 border-emerald-300 text-emerald-900' }, { id: 's', label: 'С (перед глухим)', color: 'bg-orange-100 border-orange-300 text-orange-900' }],
+        items: [{ id: 'i1', text: 'ра..бить', bucketId: 'z', resolved: 'разбить' }, { id: 'i2', text: 'в..лететь', bucketId: 'z', resolved: 'взлететь' }, { id: 'i3', text: 'бе..шумный', bucketId: 's', resolved: 'бесшумный' }, { id: 'i4', text: 'и..печь', bucketId: 's', resolved: 'испечь' }],
+        socraticHint: 'Перед звонкими [б, л] пишем З, перед глухими [ш, п] — С.', praise: 'Ты точно определил звонкость и глухость!',
+        rule: 'Перед звонким согласным пишем З, перед глухим — С.' },
+      { id: 'm3_t8', type: 'find_error', ruleTag: 'Приставка С-', prompt: 'Найди слово с ошибкой:',
+        words: ['Утром', 'мы', 'решили', 'зделать', 'зарядку', 'вместе.'], errorIndex: 3, correction: 'сделать',
+        socraticHint: 'Существует ли в русском языке приставка З-?', praise: 'Отлично! Приставки З- не бывает.',
+        rule: 'Есть только неизменяемая приставка С-: сделать, сдать.' }
+    ]
+  },
+  {
+    id: 'mod_5_b', grade: '5 класс', lessonNumber: 'Урок 2',
+    title: 'ПРЕ-/ПРИ-, О/Ё после шипящих и пунктуация', subtitle: 'Смысл приставок, исключения и запятые',
+    color: 'from-fuchsia-500 to-rose-500', shadowColor: 'border-rose-600', badgeBg: 'bg-fuchsia-100 text-fuchsia-800', icon: '✨',
+    introCard: { title: 'Секрет урока', text: 'ПРИ — близость или чуть-чуть, ПРЕ — «очень» или «пере-». После шипящих в корне ищи проверку с Е.', formula: 'ПРИ = рядом · ПРЕ = очень · жЁлтый (жЕлтеть)' },
+    tasks: [
+      { id: 'm3_t5', type: 'find_error', ruleTag: 'О/Ё после шипящих', prompt: 'Найди слово с ошибкой:',
+        words: ['В', 'саду', 'созрел', 'сладкий', 'крыжёвник', 'и', 'жёлтые', 'груши.'], errorIndex: 4, correction: 'крыжовник',
+        socraticHint: 'К какому слову нельзя подобрать проверку с буквой Е?', praise: 'Великолепно! «Крыжовник» — исключение с О.',
+        rule: 'В корне после шипящих пишем Ё при проверке с Е, но «крыжовник» — исключение.' },
+      { id: 'm3_t10', type: 'buckets', ruleTag: 'ПРЕ- и ПРИ-', prompt: 'Разложи слова по смыслу приставки:',
+        buckets: [{ id: 'pri', label: 'ПРИ- (рядом, чуть-чуть)', color: 'bg-sky-100 border-sky-300 text-sky-900' }, { id: 'pre', label: 'ПРЕ- («очень», «пере-»)', color: 'bg-fuchsia-100 border-fuchsia-300 text-fuchsia-900' }],
+        items: [{ id: 'i1', text: 'пр..школьный', bucketId: 'pri', resolved: 'пришкольный' }, { id: 'i2', text: 'пр..мудрый', bucketId: 'pre', resolved: 'премудрый' }, { id: 'i3', text: 'пр..открыть', bucketId: 'pri', resolved: 'приоткрыть' }, { id: 'i4', text: 'пр..градить', bucketId: 'pre', resolved: 'преградить' }],
+        socraticHint: 'Переведи слово: премудрый = очень мудрый, приоткрыть = чуть-чуть.', praise: 'Глубокое понимание смысла приставок!',
+        rule: 'ПРИ- — близость и неполное действие; ПРЕ- — «очень» или «пере-».' },
+      { id: 'm3_t6', type: 'choice', ruleTag: 'Обращение', prompt: 'Где запятая при обращении стоит верно?',
+        options: [{ id: 'a', label: 'Ребята давайте беречь природу!', isCorrect: false }, { id: 'b', label: 'Ребята, давайте беречь природу!', isCorrect: true }, { id: 'c', label: 'Ребята давайте, беречь природу!', isCorrect: false }],
+        socraticHint: 'К кому обращается автор?', praise: 'Точно! Обращение всегда выделяется запятыми.',
+        rule: 'Обращение выделяется запятыми на письме.' },
+      { id: 'm3_t11', type: 'choice', ruleTag: 'Сложное предложение', prompt: 'Где нужна запятая между частями сложного предложения?',
+        options: [{ id: 'a', label: 'Выглянуло солнце и птицы запели.', isCorrect: false }, { id: 'b', label: 'Выглянуло солнце, и птицы запели.', isCorrect: true }, { id: 'c', label: 'Выглянуло, солнце и птицы запели.', isCorrect: false }],
+        socraticHint: 'Две грамматические основы: солнце выглянуло; птицы запели.', praise: 'Блестящий синтаксический анализ!',
+        rule: 'Между двумя грамматическими основами перед союзом И ставится запятая.' }
+    ]
+  }
+];
+
+const OWL_LEVELS = [
+  { level: 1, minXp: 0, title: 'Птенец-буквоед', badge: '🥚' },
+  { level: 2, minXp: 120, title: 'Любопытный следопыт', badge: '🐣' },
+  { level: 3, minXp: 280, title: 'Хранитель орфограмм', badge: '🦉' },
+  { level: 4, minXp: 480, title: 'Магистр словесности', badge: '🎓' },
+  { level: 5, minXp: 750, title: 'Профессор Грамотейки', badge: '👑' }
+];
+
+const OWL_REACTIONS = [
+  'Ух-ух! Привет, друг! Готов покорить новое правило русского языка?',
+  'Ух-ух! А знаешь, что буква Ё — самая молодая в русском алфавите?',
+  'Как здорово заниматься вместе! С тобой даже трудные исключения становятся лёгкими!',
+  'Интересный факт: слово «зонтик» пришло в русский язык раньше, чем слово «зонт»!',
+  'Секрет от меня: если прочитать сложное слово вслух, оно запомнится в два раза быстрее!',
+  'Помни: каждая ошибка — это просто ступенька вверх. Учёные учатся на ошибках!'
+];
+
+const SHOP_ACCESSORIES = [
+  { id: 'glasses', name: 'Очки мудреца', price: 20, emoji: '🤓' },
+  { id: 'bowtie', name: 'Бабочка профессора', price: 25, emoji: '🎀' },
+  { id: 'scarf', name: 'Уютный шарфик', price: 30, emoji: '🧣' },
+  { id: 'hat', name: 'Шляпа волшебника', price: 45, emoji: '🧙‍♂️' },
+  { id: 'cape', name: 'Плащ супергероя', price: 55, emoji: '🦸' },
+  { id: 'crown', name: 'Золотая корона', price: 75, emoji: '👑' }
+];
+
+const OWL_TREATS = [
+  { id: 'berry', name: 'Черничный пирожок', price: 10, xp: 25, emoji: '🫐', reaction: 'Ммм, черника! Плюс 25 опыта!' },
+  { id: 'honey', name: 'Медовый пряник', price: 18, xp: 50, emoji: '🍯', reaction: 'Вкуснятина! Плюс 50 опыта!' },
+  { id: 'apple', name: 'Яблочко-знайка', price: 25, xp: 80, emoji: '🍎', reaction: 'Хрум-хрум! Плюс 80 опыта!' }
+];
+
+const STORAGE_KEY = 'gramoteika_progress_v3';
+const DEFAULT_PROGRESS = {
+  acorns: 35, xp: 20, streak: 1, lastPlayedDate: null, soundEnabled: true, voiceEnabled: true,
+  completedModules: {}, mistakesQueue: [], ownedItems: [], equippedItems: []
+};
+
+function getOwlLevelInfo(xp) {
+  let current = OWL_LEVELS[0], next = OWL_LEVELS[1] || null;
+  for (let i = 0; i < OWL_LEVELS.length; i++) {
+    if (xp >= OWL_LEVELS[i].minXp) { current = OWL_LEVELS[i]; next = OWL_LEVELS[i + 1] || null; }
+  }
+  const pct = next ? Math.min(100, Math.round(((xp - current.minXp) / (next.minXp - current.minXp)) * 100)) : 100;
+  return { current, next, progressPercent: pct };
+}
+
+function normalizeCloudTask(row) {
+  return {
+    id: row.id, moduleId: row.module_id, type: row.type, ruleTag: row.rule_tag, prompt: row.prompt,
+    ...(row.payload || {}),
+    socraticHint: row.socratic_hint || 'Подумай спокойно и вспомни правило!',
+    praise: row.praise || 'Отлично! Всё верно!',
+    rule: row.rule || 'Запомни это правило.'
+  };
+}
+
+function mergeCurriculum(cloudModules, cloudTasks) {
+  const byId = {};
+  BUILTIN_MODULES.forEach(m => { byId[m.id] = { ...m, tasks: [...m.tasks] }; });
+  (cloudModules || []).forEach(cm => {
+    if (!byId[cm.id]) {
+      byId[cm.id] = {
+        id: cm.id, grade: cm.grade, lessonNumber: cm.lesson_number || 'Урок',
+        title: cm.title, subtitle: cm.subtitle || 'Дополнительный урок от преподавателя',
+        color: 'from-amber-400 to-orange-500', shadowColor: 'border-orange-600',
+        badgeBg: 'bg-amber-100 text-amber-900', icon: '📘',
+        introCard: cm.intro_card || { title: cm.title, text: cm.subtitle || 'Внимательно читай задания!', formula: cm.grade },
+        teachOwl: cm.teach_owl || null, tasks: []
+      };
+    }
+  });
+  (cloudTasks || []).forEach(ct => {
+    const t = normalizeCloudTask(ct);
+    if (byId[t.moduleId] && !byId[t.moduleId].tasks.some(x => x.id === t.id)) {
+      byId[t.moduleId].tasks.push(t);
+    }
+  });
+  return Object.values(byId);
+}
+
+// ============================================================================
+// 4. SVG-МАСКОТ СОВЁНОК
+// ============================================================================
+function OwlMascot({ emotion = 'happy', equippedItems = [], size = 110, interactive = false, onTap = null }) {
+  const [wiggling, setWiggling] = useState(false);
+  const [sparks, setSparks] = useState([]);
+  const has = (id) => equippedItems.includes(id);
+
+  const click = () => {
+    if (!interactive) return;
+    setWiggling(true);
+    const id = Date.now() + Math.random();
+    setSparks(p => [...p.slice(-3), id]);
+    setTimeout(() => setWiggling(false), 450);
+    setTimeout(() => setSparks(p => p.filter(x => x !== id)), 900);
+    if (onTap) onTap();
+  };
+
+  return (
+    <div onClick={click} className={`relative inline-flex items-center justify-center ${interactive ? 'cursor-pointer' : ''}`}>
+      {sparks.map((id, i) => (
+        <span key={id} className="pointer-events-none absolute -top-2 text-lg animate-heart" style={{ left: `${36 + i * 14}%` }}>✨</span>
+      ))}
+      <svg width={size} height={size} viewBox="0 0 160 160" fill="none" className={`select-none ${wiggling ? 'animate-wiggle' : emotion === 'celebrating' ? 'animate-bounce' : interactive ? 'animate-float' : ''}`}>
+        <ellipse cx="80" cy="148" rx="34" ry="6" fill="#0F172A" fillOpacity="0.08" />
+        {has('cape') && <path d="M36 96 C18 116, 16 142, 34 148 L126 148 C144 142, 142 116, 124 96 Z" fill="#EF4444" stroke="#B91C1C" strokeWidth="3" />}
+        <ellipse cx="62" cy="143" rx="11" ry="6" fill="#F59E0B" />
+        <ellipse cx="98" cy="143" rx="11" ry="6" fill="#F59E0B" />
+        <ellipse cx="80" cy="96" rx="46" ry="48" fill="#8B5E3C" />
+        <ellipse cx="80" cy="108" rx="31" ry="32" fill="#FEF3C7" />
+        <path d={emotion === 'celebrating' || wiggling ? 'M34 94 C14 72, 18 54, 36 68 C42 74, 42 90, 38 104 Z' : 'M36 86 C22 96, 24 122, 42 126 C44 114, 42 98, 36 86 Z'} fill="#6D4428" />
+        <path d={emotion === 'celebrating' || wiggling ? 'M126 94 C146 72, 142 54, 124 68 C118 74, 118 90, 122 104 Z' : 'M124 86 C138 96, 136 122, 118 126 C116 114, 118 98, 124 86 Z'} fill="#6D4428" />
+        <path d="M44 58 L35 35 L60 48 Z" fill="#6D4428" /><path d="M116 58 L125 35 L100 48 Z" fill="#6D4428" />
+        <circle cx="62" cy="74" r="18" fill="#FFFBEB" stroke="#6D4428" strokeWidth="2.5" />
+        <circle cx="98" cy="74" r="18" fill="#FFFBEB" stroke="#6D4428" strokeWidth="2.5" />
+        <circle cx="64" cy="74" r="8" fill="#1E293B" /><circle cx="96" cy="74" r="8" fill="#1E293B" />
+        <circle cx="67" cy="71" r="2.8" fill="#FFF" /><circle cx="99" cy="71" r="2.8" fill="#FFF" />
+        <path d="M74 80 L86 80 L80 91 Z" fill="#F59E0B" stroke="#D97706" strokeWidth="1.5" />
+        {has('glasses') && <g><circle cx="62" cy="74" r="19" stroke="#2563EB" strokeWidth="3.5" fill="#DBEAFE" fillOpacity="0.22"/><circle cx="98" cy="74" r="19" stroke="#2563EB" strokeWidth="3.5" fill="#DBEAFE" fillOpacity="0.22"/><line x1="81" y1="74" x2="79" y2="74" stroke="#2563EB" strokeWidth="4"/></g>}
+        {has('bowtie') && !has('scarf') && <g><path d="M68 95 L80 101 L68 107 Z" fill="#7C3AED"/><path d="M92 95 L80 101 L92 107 Z" fill="#7C3AED"/><circle cx="80" cy="101" r="3.5" fill="#A78BFA"/></g>}
+        {has('scarf') && <path d="M44 96 Q80 109 116 96 L114 108 Q80 120 46 108 Z" fill="#E11D48" stroke="#9F1239" strokeWidth="2"/>}
+        {has('hat') && <g><ellipse cx="80" cy="48" rx="38" ry="8" fill="#4338CA"/><path d="M54 47 L80 8 L106 47 Z" fill="#4F46E5"/></g>}
+        {has('crown') && !has('hat') && <path d="M56 48 L52 26 L68 38 L80 20 L92 38 L108 26 L104 48 Z" fill="#FACC15" stroke="#CA8A04" strokeWidth="2.5"/>}
+      </svg>
+    </div>
+  );
+}
+
+// ============================================================================
+// 5. ЭКРАН ВХОДА (АДМИН И УЧЕНИКИ)
+// ============================================================================
+function AuthScreen({ onGuest }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoading(true); setError('');
+    const { error: err } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+    setLoading(false);
+    if (err) setError('Неверный email или пароль. Проверьте данные у преподавателя.');
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border-2 border-amber-200 max-w-md w-full space-y-5 animate-pop">
+        <div className="text-center space-y-2">
+          <OwlMascot emotion="happy" size={110} />
+          <h1 className="text-3xl font-black text-slate-800">Грамотейка</h1>
+          <p className="text-sm font-bold text-slate-500">Войдите по логину и паролю, чтобы сохранять прогресс</p>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-3">
+          <div>
+            <label className="text-xs font-black text-slate-500 uppercase ml-1">Логин (Email)</label>
+            <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="student@school.ru"
+              className="w-full mt-1 px-4 py-3 rounded-2xl border-2 border-slate-200 focus:border-sky-400 focus:outline-none font-bold" />
+          </div>
+          <div>
+            <label className="text-xs font-black text-slate-500 uppercase ml-1">Пароль</label>
+            <input type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••"
+              className="w-full mt-1 px-4 py-3 rounded-2xl border-2 border-slate-200 focus:border-sky-400 focus:outline-none font-bold" />
+          </div>
+          {error && <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold">{error}</div>}
+          <button type="submit" disabled={loading}
+            className="btn-3d w-full py-4 rounded-2xl bg-sky-500 border-b-4 border-sky-700 hover:bg-sky-600 text-white font-black text-lg disabled:opacity-60">
+            {loading ? 'Входим...' : 'Войти в класс'}
+          </button>
+        </form>
+
+        <div className="pt-2 border-t border-slate-100 text-center">
+          <button type="button" onClick={onGuest} className="text-xs font-extrabold text-slate-400 hover:text-sky-600 underline">
+            Открыть локально без входа (прогресс не уйдёт преподавателю)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 6. ГЛАВНЫЙ КОМПОНЕНТ ПРИЛОЖЕНИЯ
+// ============================================================================
+function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [session, setSession] = useState(null);
+  const [guestMode, setGuestMode] = useState(false);
+  const [profile, setProfile] = useState(null);
+
+  // Облачные данные из Supabase
+  const [cloudModules, setCloudModules] = useState([]);
+  const [cloudTasks, setCloudTasks] = useState([]);
+  const [checkpoints, setCheckpoints] = useState([]);
+  const [myCheckpointResults, setMyCheckpointResults] = useState([]);
+
+  // Локальный игровой прогресс (жёлуди, опыт, аксессуары)
+  const [progress, setProgress] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? { ...DEFAULT_PROGRESS, ...JSON.parse(saved) } : DEFAULT_PROGRESS;
+    } catch { return DEFAULT_PROGRESS; }
+  });
+
+  const [screen, setScreen] = useState('home'); // home | lesson | summary | owl_room | admin
+  const [gradeFilter, setGradeFilter] = useState('all');
+  const [activeLesson, setActiveLesson] = useState(null);
+  const [lastSummary, setLastSummary] = useState(null);
+  const [owlBubble, setOwlBubble] = useState('Привет! Нажми на меня, чтобы узнать факт о языке, или выбирай урок!');
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(progress)); } catch {}
+  }, [progress]);
+
+  // Отслеживание сессии Supabase
+  useEffect(() => {
+    sb.auth.getSession().then(({ data }) => {
+      setSession(data.session || null);
+      setAuthReady(true);
+    });
+    const { data: listener } = sb.auth.onAuthStateChange((_event, sess) => {
+      setSession(sess || null);
+      if (!sess) { setProfile(null); setScreen('home'); }
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  // Загрузка профиля, уроков, заданий и контрольных из Supabase
+  const refreshCloudData = async (uid) => {
+    if (!uid) return;
+    const [pRes, mRes, tRes, cpRes, cprRes] = await Promise.all([
+      sb.from('profiles').select('*').eq('id', uid).maybeSingle(),
+      sb.from('modules').select('*').order('created_at', { ascending: true }),
+      sb.from('tasks').select('*').order('created_at', { ascending: true }),
+      sb.from('checkpoints').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+      sb.from('checkpoint_results').select('*').eq('student_id', uid).order('completed_at', { ascending: false })
+    ]);
+    if (pRes.data) setProfile(pRes.data);
+    if (mRes.data) setCloudModules(mRes.data);
+    if (tRes.data) setCloudTasks(tRes.data);
+    if (cpRes.data) setCheckpoints(cpRes.data);
+    if (cprRes.data) setMyCheckpointResults(cprRes.data);
+  };
+
+  useEffect(() => {
+    if (session?.user?.id) refreshCloudData(session.user.id);
+  }, [session?.user?.id]);
+
+  const allModules = useMemo(() => mergeCurriculum(cloudModules, cloudTasks), [cloudModules, cloudTasks]);
+  const allTasksFlat = useMemo(() => allModules.flatMap(m => m.tasks.map(t => ({ ...t, grade: m.grade, moduleTitle: m.title }))), [allModules]);
+  const allGrades = useMemo(() => ['all', ...Array.from(new Set(allModules.map(m => m.grade)))], [allModules]);
+  const owlLevelInfo = useMemo(() => getOwlLevelInfo(progress.xp), [progress.xp]);
+
+  const handleTapOwl = () => {
+    SoundFX.owlHoot(progress.soundEnabled);
+    const msg = OWL_REACTIONS[Math.floor(Math.random() * OWL_REACTIONS.length)];
+    setOwlBubble(msg);
+    OwlVoice.speak(msg, progress.voiceEnabled, { delayMs: 360 });
+    setProgress(p => ({ ...p, xp: p.xp + 5 }));
+  };
+
+  const startModule = (mod) => {
+    SoundFX.tap(progress.soundEnabled);
+    setActiveLesson({
+      mode: 'module', moduleId: mod.id, title: mod.title, grade: mod.grade,
+      introCard: mod.introCard, teachOwl: mod.teachOwl, tasks: mod.tasks, strictMode: false
+    });
+    setScreen('lesson');
+  };
+
+  const startCheckpoint = (cp) => {
+    const taskMap = Object.fromEntries(allTasksFlat.map(t => [t.id, t]));
+    const cpTasks = (cp.task_ids || []).map(id => taskMap[id]).filter(Boolean);
+    if (!cpTasks.length) return alert('В этой контрольной пока нет доступных заданий.');
+    SoundFX.tap(progress.soundEnabled);
+    setActiveLesson({
+      mode: 'checkpoint', checkpointId: cp.id, periodLabel: cp.period_label,
+      title: cp.title, grade: cp.target_grade || 'Контрольная',
+      introCard: {
+        title: cp.title,
+        text: cp.strict_mode
+          ? 'Это контрольная работа: подсказки отключены. Отвечай внимательно — результат сразу увидит преподаватель!'
+          : 'Проверь свои знания по выбранным темам! Результат сохранится в журнале.',
+        formula: `${cp.period_label} · ${cpTasks.length} заданий`
+      },
+      tasks: cpTasks, strictMode: Boolean(cp.strict_mode)
+    });
+    setScreen('lesson');
+  };
+
+  const startMistakes = () => {
+    const map = Object.fromEntries(allTasksFlat.map(t => [t.id, t]));
+    const list = progress.mistakesQueue.map(id => map[id]).filter(Boolean);
+    if (!list.length) return;
+    SoundFX.tap(progress.soundEnabled);
+    setActiveLesson({ mode: 'mistakes', moduleId: 'mistakes', title: 'Работа над ошибками', grade: 'Повторение', tasks: list, strictMode: false });
+    setScreen('lesson');
+  };
+
+  const handleLessonFinish = async ({ correctCount, totalTasks, fixedIds, failedIds }) => {
+    const accuracy = totalTasks > 0 ? Math.round((correctCount / totalTasks) * 100) : 100;
+    const stars = accuracy >= 85 ? 3 : accuracy >= 60 ? 2 : 1;
+    const acorns = 20 + stars * 5;
+    const xp = 40 + stars * 15;
+    SoundFX.fanfare(progress.soundEnabled);
+
+    setProgress(p => {
+      let q = Array.from(new Set([...p.mistakesQueue, ...failedIds])).filter(id => !fixedIds.includes(id));
+      const cm = { ...p.completedModules };
+      if (activeLesson.mode === 'module') {
+        const ex = cm[activeLesson.moduleId] || { stars: 0, bestAccuracy: 0, attempts: 0 };
+        cm[activeLesson.moduleId] = { stars: Math.max(ex.stars, stars), bestAccuracy: Math.max(ex.bestAccuracy, accuracy), attempts: ex.attempts + 1 };
+      }
+      return { ...p, acorns: p.acorns + acorns, xp: p.xp + xp, completedModules: cm, mistakesQueue: q };
+    });
+
+    // Сохраняем результат в Supabase для аналитики «До и После»
+    if (session?.user?.id) {
+      if (activeLesson.mode === 'checkpoint') {
+        await sb.from('checkpoint_results').insert({
+          checkpoint_id: activeLesson.checkpointId,
+          student_id: session.user.id,
+          accuracy, correct_count: correctCount, total_count: totalTasks,
+          failed_task_ids: failedIds
+        });
+      } else {
+        await sb.from('attempts').insert({
+          student_id: session.user.id,
+          module_id: activeLesson.moduleId || 'custom',
+          accuracy, stars, failed_task_ids: failedIds
+        });
+      }
+      refreshCloudData(session.user.id);
+    }
+
+    setLastSummary({ stars, acorns, xp, accuracy, title: activeLesson.title, isCheckpoint: activeLesson.mode === 'checkpoint' });
+    setScreen('summary');
+  };
+
+  if (!authReady) return <div className="min-h-screen flex items-center justify-center font-black text-slate-500">Загружаем Грамотейку...</div>;
+  if (!session && !guestMode) return <AuthScreen onGuest={() => setGuestMode(true)} />;
+
+  const isAdmin = profile?.role === 'admin';
+  const visibleCheckpoints = checkpoints.filter(cp => !cp.target_grade || cp.target_grade === 'Все классы' || cp.target_grade === profile?.grade || isAdmin);
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-[#FFFBF2] via-sky-50/40 to-emerald-50/40 text-slate-800">
+      <div className="max-w-4xl mx-auto px-4 py-4 sm:py-6">
+
+        {screen === 'admin' && isAdmin && (
+          <AdminScreen
+            allModules={allModules}
+            allTasks={allTasksFlat}
+            cloudModules={cloudModules}
+            onBack={() => { refreshCloudData(session.user.id); setScreen('home'); }}
+            onRefresh={() => refreshCloudData(session.user.id)}
+          />
+        )}
+
+        {screen === 'lesson' && activeLesson && (
+          <LessonEngine
+            lesson={activeLesson}
+            equippedItems={progress.equippedItems}
+            soundEnabled={progress.soundEnabled}
+            voiceEnabled={progress.voiceEnabled}
+            onExit={() => { OwlVoice.stop(); setScreen('home'); }}
+            onFinish={handleLessonFinish}
+          />
+        )}
+
+        {screen === 'summary' && lastSummary && (
+          <div className="max-w-md mx-auto py-8 text-center bg-white rounded-3xl p-7 shadow-xl border-2 border-amber-200 space-y-5 animate-pop">
+            <OwlMascot emotion="celebrating" equippedItems={progress.equippedItems} size={130} />
+            <h2 className="text-2xl font-black">{lastSummary.isCheckpoint ? 'Контрольная сдана!' : 'Урок пройден!'}</h2>
+            <p className="font-bold text-slate-500">{lastSummary.title}</p>
+            <div className="flex justify-center gap-2">
+              {[1,2,3].map(s => <Star key={s} className={`w-11 h-11 ${s <= lastSummary.stars ? 'text-yellow-400 fill-yellow-400' : 'text-slate-200 fill-slate-100'}`} />)}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-amber-50 p-3 rounded-2xl border border-amber-200"><div className="font-black text-lg">+{lastSummary.acorns}</div><div className="text-xs font-bold text-amber-800">жёлудей</div></div>
+              <div className="bg-indigo-50 p-3 rounded-2xl border border-indigo-200"><div className="font-black text-lg">+{lastSummary.xp}</div><div className="text-xs font-bold text-indigo-800">опыта</div></div>
+              <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200"><div className="font-black text-lg">{lastSummary.accuracy}%</div><div className="text-xs font-bold text-emerald-800">точность</div></div>
+            </div>
+            <button onClick={() => setScreen('home')} className="btn-3d w-full py-4 rounded-2xl bg-sky-500 border-b-4 border-sky-700 text-white font-black text-lg">На главную</button>
+          </div>
+        )}
+
+        {screen === 'owl_room' && (
+          <OwlRoomScreen
+            progress={progress}
+            owlLevelInfo={owlLevelInfo}
+            onBack={() => setScreen('home')}
+            onTapOwl={handleTapOwl}
+            onFeed={(t) => {
+              if (progress.acorns < t.price) return;
+              SoundFX.fanfare(progress.soundEnabled);
+              OwlVoice.speak(t.reaction, progress.voiceEnabled, { emotion: 'celebrating' });
+              setProgress(p => ({ ...p, acorns: p.acorns - t.price, xp: p.xp + t.xp }));
+            }}
+            onBuyItem={(item) => {
+              SoundFX.tap(progress.soundEnabled);
+              setProgress(p => {
+                const owned = p.ownedItems.includes(item.id);
+                if (!owned) {
+                  if (p.acorns < item.price) return p;
+                  return { ...p, acorns: p.acorns - item.price, ownedItems: [...p.ownedItems, item.id], equippedItems: [...p.equippedItems, item.id] };
+                }
+                const eq = p.equippedItems.includes(item.id);
+                return { ...p, equippedItems: eq ? p.equippedItems.filter(x => x !== item.id) : [...p.equippedItems, item.id] };
+              });
+            }}
+          />
+        )}
+
+        {screen === 'home' && (
+          <div className="space-y-6 pb-10">
+            {/* Шапка */}
+            <header className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white font-black text-xl flex items-center justify-center">Г</div>
+                <div>
+                  <h1 className="text-xl font-black leading-none">Грамотейка</h1>
+                  <span className="text-xs font-extrabold text-slate-500">
+                    {profile ? `${profile.full_name} · ${profile.grade}` : 'Локальный режим'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isAdmin && (
+                  <button onClick={() => setScreen('admin')} className="btn-3d px-3.5 py-2 rounded-2xl bg-indigo-600 border-b-4 border-indigo-800 text-white text-xs font-black flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" /> Админ-панель
+                  </button>
+                )}
+                <div className="bg-white border-2 border-amber-200 px-3 py-1.5 rounded-2xl font-black text-amber-900 text-sm">🌰 {progress.acorns}</div>
+                <button onClick={() => setProgress(p => ({ ...p, voiceEnabled: !p.voiceEnabled }))} className={`px-2.5 py-2 rounded-2xl border-2 text-xs font-black ${progress.voiceEnabled ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-400'}`}>🦉</button>
+                <button onClick={() => setProgress(p => ({ ...p, soundEnabled: !p.soundEnabled }))} className="p-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-600">
+                  {progress.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+                </button>
+                <button onClick={() => { if (session) sb.auth.signOut(); else setGuestMode(false); }} className="p-2 rounded-2xl bg-white border-2 border-slate-200 text-slate-500 hover:text-rose-600" title="Выйти">
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            {/* Совёнок */}
+            <section className="bg-gradient-to-br from-amber-100 via-orange-50 to-emerald-100 rounded-3xl p-5 border-2 border-amber-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
+              <OwlMascot emotion="happy" equippedItems={progress.equippedItems} size={112} interactive onTap={handleTapOwl} />
+              <div className="flex-1 w-full space-y-2.5">
+                <div className="bg-white/90 rounded-2xl px-4 py-3 font-bold text-slate-700 text-sm sm:text-base">{owlBubble}</div>
+                <div className="bg-white/80 rounded-2xl p-2.5">
+                  <div className="flex justify-between text-xs font-black text-slate-700 mb-1">
+                    <span>{owlLevelInfo.current.badge} Уровень {owlLevelInfo.current.level}: {owlLevelInfo.current.title}</span>
+                    <span className="text-indigo-600">{progress.xp} опыта</span>
+                  </div>
+                  <div className="h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                    <div className="h-full bg-gradient-to-r from-amber-400 to-rose-400" style={{ width: `${owlLevelInfo.progressPercent}%` }} />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Контрольные работы от преподавателя */}
+            {visibleCheckpoints.length > 0 && (
+              <section className="bg-white rounded-3xl p-5 border-2 border-indigo-200 shadow-sm space-y-3">
+                <h2 className="text-lg font-black text-indigo-900 flex items-center gap-2">
+                  <ClipboardCheck className="w-5 h-5 text-indigo-600" /> Контрольные работы
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {visibleCheckpoints.map(cp => {
+                    const done = myCheckpointResults.find(r => r.checkpoint_id === cp.id);
+                    return (
+                      <div key={cp.id} className="p-4 rounded-2xl bg-indigo-50/70 border-2 border-indigo-200 flex items-center justify-between gap-3">
+                        <div>
+                          <span className="px-2.5 py-0.5 rounded-full bg-indigo-200 text-indigo-900 text-xs font-black">{cp.period_label}</span>
+                          <div className="font-black text-slate-800 mt-1">{cp.title}</div>
+                          <div className="text-xs font-bold text-slate-500">
+                            {done ? `Сдано: ${done.accuracy}%` : `${(cp.task_ids || []).length} заданий · ${cp.strict_mode ? 'без подсказок' : 'с подсказками'}`}
+                          </div>
+                        </div>
+                        <button onClick={() => startCheckpoint(cp)} className="btn-3d px-4 py-2.5 rounded-xl bg-indigo-600 border-b-4 border-indigo-800 text-white font-black text-xs shrink-0">
+                          {done ? 'Пересдать' : 'Начать'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Быстрые кнопки */}
+            <section className="grid grid-cols-2 gap-3">
+              <button onClick={startMistakes} disabled={!progress.mistakesQueue.length}
+                className={`btn-3d p-4 rounded-3xl border-2 border-b-4 text-left flex items-center gap-3 ${progress.mistakesQueue.length ? 'bg-amber-50 border-amber-300 border-b-amber-400' : 'bg-emerald-50/70 border-emerald-200 border-b-emerald-300'}`}>
+                <div className={`w-11 h-11 rounded-2xl flex items-center justify-center text-white shrink-0 ${progress.mistakesQueue.length ? 'bg-amber-400' : 'bg-emerald-400'}`}>
+                  {progress.mistakesQueue.length ? <RotateCcw /> : <CheckCircle2 />}
+                </div>
+                <div>
+                  <div className="font-black text-sm sm:text-base">Ошибки ({progress.mistakesQueue.length})</div>
+                  <div className="text-xs font-bold text-slate-500">{progress.mistakesQueue.length ? 'Повторить сложные' : 'Всё чисто!'}</div>
+                </div>
+              </button>
+              <button onClick={() => setScreen('owl_room')}
+                className="btn-3d p-4 rounded-3xl bg-violet-50 border-2 border-violet-200 border-b-4 border-b-violet-300 text-left flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-violet-500 text-white flex items-center justify-center shrink-0"><HomeIcon /></div>
+                <div>
+                  <div className="font-black text-sm sm:text-base">Домик Совёнка</div>
+                  <div className="text-xs font-bold text-slate-500">Угощения и наряды</div>
+                </div>
+              </button>
+            </section>
+
+            {/* Карта уроков */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-black flex items-center gap-2"><BookOpen className="w-6 h-6 text-sky-500" /> Карта уроков</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {allGrades.map(g => (
+                    <button key={g} onClick={() => setGradeFilter(g)}
+                      className={`btn-3d px-3.5 py-1.5 rounded-2xl text-xs font-black border-b-4 ${gradeFilter === g ? 'bg-sky-500 border-sky-700 text-white' : 'bg-white border-slate-200 text-slate-600'}`}>
+                      {g === 'all' ? 'Все классы' : g}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5">
+                {allModules.filter(m => gradeFilter === 'all' || m.grade === gradeFilter).map(mod => {
+                  const st = progress.completedModules[mod.id] || { stars: 0, bestAccuracy: 0 };
+                  return (
+                    <div key={mod.id} className="bg-white rounded-3xl p-5 shadow-sm border-2 border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${mod.color} text-2xl flex items-center justify-center shrink-0`}>{mod.icon}</div>
+                        <div>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-black ${mod.badgeBg}`}>{mod.grade} · {mod.lessonNumber}</span>
+                          <h3 className="text-lg font-black mt-1">{mod.title}</h3>
+                          <p className="text-xs font-bold text-slate-500">{mod.tasks.length} заданий · {mod.subtitle}</p>
+                        </div>
+                      </div>
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2">
+                        <div className="flex gap-1">{[1,2,3].map(s => <Star key={s} className={`w-6 h-6 ${s <= st.stars ? 'text-yellow-400 fill-yellow-400' : 'text-slate-200 fill-slate-100'}`} />)}</div>
+                        <button onClick={() => startModule(mod)} disabled={!mod.tasks.length}
+                          className={`btn-3d px-5 py-2.5 rounded-2xl font-black text-white bg-gradient-to-r ${mod.color} border-b-4 ${mod.shadowColor} flex items-center gap-1 disabled:opacity-40`}>
+                          {mod.tasks.length ? 'Начать' : 'Нет заданий'} <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 7. ИГРОВОЙ ДВИЖОК (ПОДДЕРЖКА ОБЫЧНЫХ УРОКОВ И СТРОГИХ КОНТРОЛЬНЫХ)
+// ============================================================================
+function LessonEngine({ lesson, equippedItems, soundEnabled, voiceEnabled, onExit, onFinish }) {
+  const [showIntro, setShowIntro] = useState(Boolean(lesson.introCard));
+  const [idx, setIdx] = useState(0);
+  const [status, setStatus] = useState('idle'); // idle | hint | correct | recorded
+  const [failedCurr, setFailedCurr] = useState(false);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [fixedIds, setFixedIds] = useState([]);
+  const [failedIds, setFailedIds] = useState([]);
+
+  const [selChoice, setSelChoice] = useState(null);
+  const [morphSlots, setMorphSlots] = useState([]);
+  const [wordIdx, setWordIdx] = useState(null);
+  const [bucketMap, setBucketMap] = useState({});
+  const [bucketItemIdx, setBucketItemIdx] = useState(0);
+
+  const task = lesson.tasks[idx];
+  const total = lesson.tasks.length;
+  const strict = Boolean(lesson.strictMode);
+
+  const resetLocal = () => {
+    setStatus('idle'); setFailedCurr(false); setSelChoice(null);
+    setMorphSlots([]); setWordIdx(null); setBucketMap({}); setBucketItemIdx(0);
+  };
+
+  const recordOutcome = (isRight) => {
+    if (strict) {
+      SoundFX.tap(soundEnabled);
+      if (isRight) setCorrectCount(c => c + 1);
+      else setFailedIds(p => p.includes(task.id) ? p : [...p, task.id]);
+      setStatus('recorded');
+      return;
+    }
+    if (isRight) {
+      SoundFX.success(soundEnabled);
+      setStatus('correct');
+      OwlVoice.speak(task.praise, voiceEnabled, { emotion: 'celebrating' });
+      if (!failedCurr) { setCorrectCount(c => c + 1); setFixedIds(p => [...p, task.id]); }
+    } else {
+      SoundFX.hint(soundEnabled);
+      setStatus('hint');
+      OwlVoice.speak(task.socraticHint, voiceEnabled, { emotion: 'encouraging' });
+      if (!failedCurr) { setFailedCurr(true); setFailedIds(p => p.includes(task.id) ? p : [...p, task.id]); }
+    }
+  };
+
+  const next = () => {
+    SoundFX.tap(soundEnabled);
+    if (idx + 1 < total) { setIdx(i => i + 1); resetLocal(); }
+    else onFinish({ correctCount, totalTasks: total, fixedIds, failedIds });
+  };
+
+  if (showIntro && lesson.introCard) {
+    return (
+      <div className="max-w-lg mx-auto py-6 space-y-4 animate-pop">
+        <button onClick={onExit} className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border-2 border-slate-200 font-extrabold text-slate-600"><ArrowLeft /> Назад</button>
+        <div className="bg-white rounded-3xl p-7 shadow-lg border-2 border-amber-200 text-center space-y-4">
+          <OwlMascot emotion="happy" equippedItems={equippedItems} size={110} />
+          <h2 className="text-2xl font-black">{lesson.introCard.title}</h2>
+          <p className="text-slate-600 font-bold">{lesson.introCard.text}</p>
+          <div className="p-3.5 rounded-2xl bg-sky-50 border-2 border-sky-200 text-sky-900 font-black">{lesson.introCard.formula}</div>
+          <button onClick={() => setShowIntro(false)} className="btn-3d w-full py-4 rounded-2xl bg-emerald-500 border-b-4 border-emerald-700 text-white font-black text-lg">Начинаем!</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 pb-10">
+      <div className="bg-white rounded-3xl p-4 border-2 border-slate-100 flex items-center gap-3">
+        <button onClick={onExit} className="p-2.5 rounded-2xl bg-slate-100 text-slate-600"><ArrowLeft /></button>
+        <div className="flex-1">
+          <div className="flex justify-between text-xs font-black text-slate-500 mb-1">
+            <span className="truncate">{lesson.title}</span>
+            <span>{idx + 1} / {total}</span>
+          </div>
+          <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-full bg-gradient-to-r from-emerald-400 to-sky-500 transition-all" style={{ width: `${Math.round(((idx + (status === 'correct' || status === 'recorded' ? 1 : 0)) / total) * 100)}%` }} />
+          </div>
+        </div>
+      </div>
+
+      {!strict && (
+        <div className="flex items-center gap-3 bg-white/90 rounded-3xl p-3 border-2 border-amber-100">
+          <OwlMascot emotion={status === 'correct' ? 'celebrating' : status === 'hint' ? 'encouraging' : 'thinking'} equippedItems={equippedItems} size={66} />
+          <div className="flex-1 text-sm sm:text-base font-bold text-slate-700">
+            {status === 'correct' ? task.praise : status === 'hint' ? task.socraticHint : 'Подумай спокойно и проверь себя правилом!'}
+          </div>
+        </div>
+      )}
+
+      <div className={`rounded-3xl p-5 sm:p-7 shadow-md border-2 ${status === 'correct' ? 'bg-emerald-50/70 border-emerald-300' : status === 'hint' ? 'bg-amber-50/80 border-amber-300' : 'bg-white border-slate-100'}`}>
+        <div className="inline-block px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-black mb-3">{task.ruleTag}</div>
+        <h2 className="text-xl sm:text-2xl font-black mb-4">{task.prompt}</h2>
+        {task.highlightWord && <div className="mb-5 text-center"><span className="px-6 py-3 rounded-2xl bg-sky-50 border-2 border-sky-200 text-3xl font-black text-sky-900">{task.highlightWord}</span></div>}
+
+        {task.type === 'choice' && (
+          <div className="grid gap-3">
+            {(task.options || []).map(opt => {
+              const sel = selChoice === opt.id;
+              let st = 'bg-white border-slate-200 border-b-slate-300 hover:bg-sky-50';
+              if (status === 'correct' && opt.isCorrect) st = 'bg-emerald-500 border-emerald-600 border-b-emerald-700 text-white';
+              else if (status === 'hint' && sel && !opt.isCorrect) st = 'bg-amber-200 border-amber-400 border-b-amber-500';
+              else if (status === 'recorded' && sel) st = 'bg-indigo-500 border-indigo-600 border-b-indigo-700 text-white';
+              return (
+                <button key={opt.id} disabled={status === 'correct' || status === 'recorded'}
+                  onClick={() => { setSelChoice(opt.id); recordOutcome(Boolean(opt.isCorrect)); }}
+                  className={`btn-3d w-full text-left px-5 py-4 rounded-2xl border-2 border-b-4 font-extrabold text-lg ${st}`}>{opt.label}</button>
+              );
+            })}
+          </div>
+        )}
+
+        {task.type === 'find_error' && (
+          <div className="flex flex-wrap gap-2.5 justify-center py-2">
+            {(task.words || []).map((w, i) => {
+              let st = 'bg-white border-slate-200 border-b-slate-300 hover:bg-sky-50';
+              if (status === 'correct' && i === task.errorIndex) st = 'bg-emerald-500 border-emerald-600 border-b-emerald-700 text-white';
+              else if (status === 'hint' && wordIdx === i) st = 'bg-amber-200 border-amber-400 border-b-amber-500';
+              else if (status === 'recorded' && wordIdx === i) st = 'bg-indigo-500 border-indigo-600 border-b-indigo-700 text-white';
+              return (
+                <button key={i} disabled={status === 'correct' || status === 'recorded'}
+                  onClick={() => { setWordIdx(i); recordOutcome(i === task.errorIndex); }}
+                  className={`btn-3d px-4 py-3 rounded-2xl border-2 border-b-4 font-extrabold text-lg ${st}`}>
+                  {status === 'correct' && i === task.errorIndex ? task.correction : w}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {task.type === 'morpheme' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap justify-center gap-2 p-4 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 min-h-[70px]">
+              {task.targetSequence.map((_, i) => {
+                const p = task.pieces.find(x => x.id === morphSlots[i]);
+                return <button key={i} disabled={!p || status === 'correct' || status === 'recorded'}
+                  onClick={() => setMorphSlots(s => s.filter(x => x !== p.id))}
+                  className={`px-4 py-2 rounded-xl border-2 font-black ${p ? p.color : 'bg-white border-slate-200 text-slate-300'}`}>{p ? p.text : i + 1}</button>;
+              })}
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              {task.pieces.map(p => {
+                const used = morphSlots.includes(p.id);
+                return <button key={p.id} disabled={status === 'correct' || status === 'recorded'}
+                  onClick={() => setMorphSlots(s => used ? s.filter(x => x !== p.id) : s.length < task.targetSequence.length ? [...s, p.id] : s)}
+                  className={`btn-3d px-4 py-2 rounded-2xl border-2 border-b-4 font-extrabold ${used ? 'opacity-30' : p.color}`}>{p.text}</button>;
+              })}
+            </div>
+            {status !== 'correct' && status !== 'recorded' && (
+              <div className="text-center">
+                <button disabled={morphSlots.length < task.targetSequence.length}
+                  onClick={() => recordOutcome(morphSlots.every((id, i) => id === task.targetSequence[i]))}
+                  className="btn-3d px-8 py-3 rounded-2xl bg-sky-500 border-b-4 border-sky-700 text-white font-black disabled:bg-slate-300">Проверить</button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {task.type === 'buckets' && (
+          <div className="space-y-4">
+            {status !== 'correct' && status !== 'recorded' && task.items[bucketItemIdx] && (
+              <div className="text-center">
+                <div className="inline-block px-6 py-3 rounded-2xl bg-white border-2 border-sky-300 text-2xl font-black">{task.items[bucketItemIdx].text}</div>
+              </div>
+            )}
+            <div className={`grid gap-3 ${task.buckets.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+              {task.buckets.map(b => (
+                <button key={b.id} disabled={status === 'correct' || status === 'recorded'}
+                  onClick={() => {
+                    const it = task.items[bucketItemIdx]; if (!it) return;
+                    if (it.bucketId === b.id || strict) {
+                      const nextMap = { ...bucketMap, [it.id]: b.id };
+                      setBucketMap(nextMap);
+                      if (bucketItemIdx + 1 >= task.items.length) {
+                        const allOk = task.items.every(x => (x.id === it.id ? b.id : nextMap[x.id]) === x.bucketId);
+                        recordOutcome(allOk);
+                      } else setBucketItemIdx(i => i + 1);
+                    } else recordOutcome(false);
+                  }}
+                  className={`btn-3d p-4 rounded-2xl border-2 border-b-4 text-left min-h-[100px] ${b.color}`}>
+                  <div className="font-black mb-2">{b.label}</div>
+                  <div className="flex flex-wrap gap-1">{task.items.filter(x => bucketMap[x.id] === b.id).map(x => <span key={x.id} className="px-2 py-0.5 rounded-lg bg-white/80 text-xs font-black">{x.resolved}</span>)}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {status === 'hint' && (
+          <div className="mt-5 p-4 rounded-2xl bg-amber-100 border-2 border-amber-300 space-y-3">
+            <div className="font-bold text-amber-950 text-sm sm:text-base">💡 {task.rule}</div>
+            <button onClick={() => { setStatus('idle'); setSelChoice(null); setWordIdx(null); setMorphSlots([]); }}
+              className="btn-3d px-6 py-2.5 rounded-2xl bg-amber-500 border-b-4 border-amber-700 text-white font-black">Попробовать ещё раз</button>
+          </div>
+        )}
+
+        {(status === 'correct' || status === 'recorded') && (
+          <div className="mt-5 p-4 rounded-2xl bg-emerald-100/90 border-2 border-emerald-300 space-y-3">
+            <div className="font-bold text-emerald-950 text-sm sm:text-base">
+              {status === 'recorded' ? 'Ответ записан в контрольную.' : `✓ ${task.rule}`}
+            </div>
+            <button onClick={next} className="btn-3d px-8 py-3 rounded-2xl bg-emerald-500 border-b-4 border-emerald-700 text-white font-black text-lg flex items-center gap-2">
+              {idx + 1 < total ? 'Дальше' : 'Завершить'} <ChevronRight />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 8. ДОМИК СОВЁНКА
+// ============================================================================
+function OwlRoomScreen({ progress, owlLevelInfo, onBack, onTapOwl, onFeed, onBuyItem }) {
+  return (
+    <div className="space-y-5 pb-10">
+      <div className="flex items-center justify-between bg-white rounded-3xl p-4 border-2 border-violet-100">
+        <button onClick={onBack} className="btn-3d flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-100 border-b-4 border-slate-200 font-black text-slate-700"><ArrowLeft /> Назад</button>
+        <h2 className="text-lg font-black">Домик Совёнка</h2>
+        <div className="bg-amber-50 border-2 border-amber-200 px-3 py-1.5 rounded-2xl font-black text-amber-900">🌰 {progress.acorns}</div>
+      </div>
+
+      <div className="bg-gradient-to-br from-violet-100 via-sky-50 to-amber-50 rounded-3xl p-6 border-2 border-violet-200 text-center space-y-2">
+        <OwlMascot emotion="happy" equippedItems={progress.equippedItems} size={146} interactive onTap={onTapOwl} />
+        <div className="font-black text-indigo-800">{owlLevelInfo.current.badge} Уровень {owlLevelInfo.current.level}: {owlLevelInfo.current.title} ({progress.xp} опыта)</div>
+      </div>
+
+      <h3 className="font-black text-lg">🍎 Угощения (+опыт)</h3>
+      <div className="grid grid-cols-3 gap-3">
+        {OWL_TREATS.map(t => (
+          <div key={t.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 text-center space-y-2">
+            <div className="text-3xl">{t.emoji}</div>
+            <div className="font-black text-sm">{t.name}</div>
+            <button onClick={() => onFeed(t)} disabled={progress.acorns < t.price}
+              className="btn-3d w-full py-2 rounded-xl bg-amber-400 border-b-4 border-amber-600 text-amber-950 font-black text-xs disabled:opacity-40">🌰 {t.price}</button>
+          </div>
+        ))}
+      </div>
+
+      <h3 className="font-black text-lg">👑 Наряды</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {SHOP_ACCESSORIES.map(it => {
+          const owned = progress.ownedItems.includes(it.id);
+          const eq = progress.equippedItems.includes(it.id);
+          return (
+            <div key={it.id} className="bg-white rounded-3xl p-4 border-2 border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-3"><span className="text-3xl">{it.emoji}</span><span className="font-black">{it.name}</span></div>
+              <button onClick={() => onBuyItem(it)} disabled={!owned && progress.acorns < it.price}
+                className={`btn-3d px-4 py-2 rounded-xl font-black text-xs border-b-4 ${owned ? (eq ? 'bg-emerald-100 border-emerald-300 text-emerald-900' : 'bg-violet-500 border-violet-700 text-white') : 'bg-amber-400 border-amber-600 text-amber-950 disabled:opacity-40'}`}>
+                {owned ? (eq ? 'Снять' : 'Надеть') : `🌰 ${it.price}`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 9. АДМИН-ПАНЕЛЬ (ДО/ПОСЛЕ · КОНСТРУКТОР КЛАССОВ И ЗАДАНИЙ · КОНТРОЛЬНЫЕ)
+// ============================================================================
+function AdminScreen({ allModules, allTasks, cloudModules, onBack, onRefresh }) {
+  const [tab, setTab] = useState('analytics'); // analytics | builder | checkpoints
+  const [students, setStudents] = useState([]);
+  const [attempts, setAttempts] = useState([]);
+  const [cpList, setCpList] = useState([]);
+  const [cpResults, setCpResults] = useState([]);
+  const [msg, setMsg] = useState('');
+
+  // Форма: новый класс / урок
+  const [mGrade, setMGrade] = useState('6 класс');
+  const [mNum, setMNum] = useState('Урок 1');
+  const [mTitle, setMTitle] = useState('');
+  const [mSub, setMSub] = useState('');
+
+  // Форма: новое задание
+  const [tModId, setTModId] = useState(allModules[0]?.id || '');
+  const [tTag, setTTag] = useState('');
+  const [tPrompt, setTPrompt] = useState('');
+  const [tWord, setTWord] = useState('');
+  const [tOptA, setTOptA] = useState('');
+  const [tOptB, setTOptB] = useState('');
+  const [tOptC, setTOptC] = useState('');
+  const [tCorrect, setTCorrect] = useState('a');
+  const [tRule, setTRule] = useState('');
+
+  // Форма: контрольная работа
+  const [cpTitle, setCpTitle] = useState('');
+  const [cpPeriod, setCpPeriod] = useState('1 месяц');
+  const [cpGrade, setCpGrade] = useState('Все классы');
+  const [cpStrict, setCpStrict] = useState(true);
+  const [cpTaskIds, setCpTaskIds] = useState([]);
+
+  const loadAdminData = async () => {
+    const [sRes, aRes, cRes, crRes] = await Promise.all([
+      sb.from('profiles').select('*').order('created_at', { ascending: false }),
+      sb.from('attempts').select('*').order('created_at', { ascending: false }).limit(200),
+      sb.from('checkpoints').select('*').order('created_at', { ascending: false }),
+      sb.from('checkpoint_results').select('*').order('completed_at', { ascending: true })
+    ]);
+    if (sRes.data) setStudents(sRes.data.filter(x => x.role === 'student'));
+    if (aRes.data) setAttempts(aRes.data);
+    if (cRes.data) setCpList(cRes.data);
+    if (crRes.data) setCpResults(crRes.data);
+  };
+
+  useEffect(() => { loadAdminData(); }, []);
+
+  const flash = (text) => { setMsg(text); setTimeout(() => setMsg(''), 3500); };
+
+  const handleCreateModule = async (e) => {
+    e.preventDefault();
+    if (!mTitle.trim()) return;
+    const id = 'mod_custom_' + Date.now();
+    const { error } = await sb.from('modules').insert({
+      id, grade: mGrade.trim(), lesson_number: mNum.trim(), title: mTitle.trim(), subtitle: mSub.trim()
+    });
+    if (error) return alert('Ошибка: ' + error.message);
+    setMTitle(''); setMSub(''); setTModId(id);
+    flash('Новый урок создан и уже виден ученикам!');
+    onRefresh(); loadAdminData();
+  };
+
+  const handleCreateTask = async (e) => {
+    e.preventDefault();
+    if (!tModId || !tPrompt.trim() || !tOptA.trim() || !tOptB.trim()) return;
+    // Если выбран базовый урок, которого ещё нет в таблице modules — автоматически создаём его там
+    if (!cloudModules.some(m => m.id === tModId)) {
+      const bm = allModules.find(m => m.id === tModId);
+      if (bm) {
+        await sb.from('modules').upsert({
+          id: bm.id, grade: bm.grade, lesson_number: bm.lessonNumber, title: bm.title, subtitle: bm.subtitle
+        });
+      }
+    }
+    const opts = [
+      { id: 'a', label: tOptA.trim(), isCorrect: tCorrect === 'a' },
+      { id: 'b', label: tOptB.trim(), isCorrect: tCorrect === 'b' }
+    ];
+    if (tOptC.trim()) opts.push({ id: 'c', label: tOptC.trim(), isCorrect: tCorrect === 'c' });
+
+    const { error } = await sb.from('tasks').insert({
+      id: 'task_' + Date.now(), module_id: tModId, type: 'choice',
+      rule_tag: tTag.trim() || 'Новое правило', prompt: tPrompt.trim(),
+      payload: { options: opts, highlightWord: tWord.trim() || undefined },
+      rule: tRule.trim() || 'Запомни верный вариант.',
+      socratic_hint: 'Внимательно прочитай условие и проверь правилом.'
+    });
+    if (error) return alert('Ошибка: ' + error.message);
+    setTPrompt(''); setTWord(''); setTOptA(''); setTOptB(''); setTOptC(''); setTRule('');
+    flash('Задание добавлено в урок!');
+    onRefresh();
+  };
+
+  const handleCreateCheckpoint = async (e) => {
+    e.preventDefault();
+    if (!cpTitle.trim() || !cpTaskIds.length) return alert('Укажите название и выберите хотя бы 1 задание.');
+    const { error } = await sb.from('checkpoints').insert({
+      title: cpTitle.trim(), period_label: cpPeriod, target_grade: cpGrade,
+      task_ids: cpTaskIds, strict_mode: cpStrict, is_active: true
+    });
+    if (error) return alert('Ошибка: ' + error.message);
+    setCpTitle(''); setCpTaskIds([]);
+    flash('Контрольная работа создана и открыта ученикам!');
+    onRefresh(); loadAdminData();
+  };
+
+  const handleDeleteCheckpoint = async (id) => {
+    await sb.from('checkpoints').delete().eq('id', id);
+    loadAdminData(); onRefresh();
+  };
+
+  return (
+    <div className="space-y-5 pb-12">
+      <div className="flex items-center justify-between bg-white rounded-3xl p-4 border-2 border-indigo-200">
+        <button onClick={onBack} className="btn-3d flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-100 border-b-4 border-slate-200 font-black text-slate-700"><ArrowLeft /> В приложение</button>
+        <h2 className="text-lg sm:text-xl font-black text-indigo-900 flex items-center gap-2"><ShieldCheck className="text-indigo-600" /> Панель администратора</h2>
+        <div className="w-8" />
+      </div>
+
+      {msg && <div className="p-3.5 rounded-2xl bg-emerald-100 border-2 border-emerald-300 text-emerald-900 font-black text-center animate-pop">{msg}</div>}
+
+      {/* Вкладки */}
+      <div className="grid grid-cols-3 gap-2">
+        {[
+          { id: 'analytics', label: '📊 До и После' },
+          { id: 'builder', label: '✏️ Классы и задачи' },
+          { id: 'checkpoints', label: '📝 Контрольные' }
+        ].map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)}
+            className={`btn-3d py-3 rounded-2xl font-black text-xs sm:text-sm border-b-4 ${tab === t.id ? 'bg-indigo-600 border-indigo-800 text-white' : 'bg-white border-slate-200 text-slate-600'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* ВКЛАДКА 1: АНАЛИТИКА ДО И ПОСЛЕ */}
+      {tab === 'analytics' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-3xl p-5 border-2 border-slate-100">
+            <h3 className="font-black text-lg mb-3">Результаты учеников ({students.length})</h3>
+            {students.length === 0 ? (
+              <p className="text-sm font-bold text-slate-500">Пока нет учеников. Создайте аккаунт ученика в Supabase → Authentication → Users и добавьте строку в таблицу profiles с ролью student.</p>
+            ) : (
+              <div className="space-y-4">
+                {students.map(st => {
+                  const stCp = cpResults.filter(r => r.student_id === st.id);
+                  const stAtt = attempts.filter(a => a.student_id === st.id);
+                  const first = stCp[0], last = stCp[stCp.length - 1];
+                  const delta = stCp.length >= 2 ? last.accuracy - first.accuracy : null;
+                  const avg = stAtt.length ? Math.round(stAtt.reduce((s, a) => s + a.accuracy, 0) / stAtt.length) : 0;
+
+                  return (
+                    <div key={st.id} className="p-4 rounded-2xl bg-slate-50 border-2 border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-black text-base text-slate-800">{st.full_name}</span>
+                          <span className="ml-2 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-black">{st.grade}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs font-black">
+                          <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200">Уроков: {stAtt.length} (ср. {avg}%)</span>
+                          {delta !== null && (
+                            <span className={`px-2.5 py-1 rounded-xl ${delta >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                              Динамика: {delta >= 0 ? `+${delta}%` : `${delta}%`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {stCp.length > 0 ? (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {stCp.map(r => {
+                            const cp = cpList.find(c => c.id === r.checkpoint_id);
+                            return (
+                              <div key={r.id} className="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
+                                <span className="font-black text-indigo-700">{cp?.period_label || 'Срез'}:</span>{' '}
+                                <span className="font-black text-slate-800">{r.accuracy}%</span>{' '}
+                                <span className="text-slate-400">({new Date(r.completed_at).toLocaleDateString('ru-RU')})</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="text-xs font-bold text-slate-400">Контрольные ещё не пройдены</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ВКЛАДКА 2: КОНСТРУКТОР КЛАССОВ И ЗАДАНИЙ */}
+      {tab === 'builder' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Создать класс / урок */}
+          <form onSubmit={handleCreateModule} className="bg-white rounded-3xl p-5 border-2 border-slate-100 space-y-3">
+            <h3 className="font-black text-lg flex items-center gap-2"><Plus className="text-sky-500" /> Новый класс / урок</h3>
+            <input value={mGrade} onChange={e => setMGrade(e.target.value)} placeholder="Класс (например: 6 класс)" required className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <input value={mNum} onChange={e => setMNum(e.target.value)} placeholder="Номер урока (Урок 1)" required className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <input value={mTitle} onChange={e => setMTitle(e.target.value)} placeholder="Название темы (например: Причастия)" required className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <input value={mSub} onChange={e => setMSub(e.target.value)} placeholder="Короткое описание" className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <button type="submit" className="btn-3d w-full py-3 rounded-2xl bg-sky-500 border-b-4 border-sky-700 text-white font-black">Создать урок</button>
+          </form>
+
+          {/* Добавить задание */}
+          <form onSubmit={handleCreateTask} className="bg-white rounded-3xl p-5 border-2 border-slate-100 space-y-3">
+            <h3 className="font-black text-lg flex items-center gap-2"><Plus className="text-emerald-500" /> Добавить задание</h3>
+            <select value={tModId} onChange={e => setTModId(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm bg-white">
+              {allModules.map(m => <option key={m.id} value={m.id}>{m.grade} · {m.title}</option>)}
+            </select>
+            <input value={tTag} onChange={e => setTTag(e.target.value)} placeholder="Тема правила (например: Н и НН)" className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <input value={tPrompt} onChange={e => setTPrompt(e.target.value)} placeholder="Текст вопроса" required className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <input value={tWord} onChange={e => setTWord(e.target.value)} placeholder="Слово с пропуском (необязательно, напр: р..стение)" className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+
+            <div className="space-y-2">
+              <div className="text-xs font-black text-slate-500">Варианты (отметьте правильный):</div>
+              {[['a', tOptA, setTOptA, true], ['b', tOptB, setTOptB, true], ['c', tOptC, setTOptC, false]].map(([key, val, setVal, req]) => (
+                <div key={key} className="flex items-center gap-2">
+                  <input type="radio" name="correctOpt" checked={tCorrect === key} onChange={() => setTCorrect(key)} className="w-4 h-4 accent-emerald-600" />
+                  <input value={val} onChange={e => setVal(e.target.value)} required={req} placeholder={`Вариант ${key.toUpperCase()}`} className="flex-1 px-3 py-2 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+                </div>
+              ))}
+            </div>
+            <input value={tRule} onChange={e => setTRule(e.target.value)} placeholder="Объяснение правила (после ответа)" className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+            <button type="submit" className="btn-3d w-full py-3 rounded-2xl bg-emerald-500 border-b-4 border-emerald-700 text-white font-black">Сохранить задание</button>
+          </form>
+        </div>
+      )}
+
+      {/* ВКЛАДКА 3: КОНСТРУКТОР КОНТРОЛЬНЫХ РАБОТ */}
+      {tab === 'checkpoints' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateCheckpoint} className="bg-white rounded-3xl p-5 border-2 border-indigo-100 space-y-3">
+            <h3 className="font-black text-lg">Создать контрольную за период</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input value={cpTitle} onChange={e => setCpTitle(e.target.value)} placeholder="Название (Срез за 3 месяца)" required className="px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm" />
+              <select value={cpPeriod} onChange={e => setCpPeriod(e.target.value)} className="px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm bg-white">
+                {['Старт (До)', '1 месяц', '3 месяца', '6 месяцев'].map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <select value={cpGrade} onChange={e => setCpGrade(e.target.value)} className="px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-bold text-sm bg-white">
+                <option value="Все классы">Все классы</option>
+                {Array.from(new Set(allModules.map(m => m.grade))).map(g => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={cpStrict} onChange={e => setCpStrict(e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+              Строгий режим (без подсказок Совёнка)
+            </label>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-black text-slate-500">Выберите задания ({cpTaskIds.length} выбрано):</div>
+              <div className="max-h-56 overflow-y-auto border-2 border-slate-100 rounded-2xl p-3 space-y-1.5 bg-slate-50">
+                {allTasks.map(t => {
+                  const checked = cpTaskIds.includes(t.id);
+                  return (
+                    <label key={t.id} className="flex items-start gap-2 text-xs sm:text-sm font-bold p-1.5 rounded-xl hover:bg-white cursor-pointer">
+                      <input type="checkbox" checked={checked}
+                        onChange={() => setCpTaskIds(p => checked ? p.filter(x => x !== t.id) : [...p, t.id])}
+                        className="mt-0.5 accent-indigo-600" />
+                      <span><span className="text-indigo-700">[{t.grade}] {t.ruleTag}:</span> {t.prompt}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <button type="submit" className="btn-3d w-full py-3 rounded-2xl bg-indigo-600 border-b-4 border-indigo-800 text-white font-black">Опубликовать контрольную</button>
+          </form>
+
+          <div className="bg-white rounded-3xl p-5 border-2 border-slate-100 space-y-2.5">
+            <h3 className="font-black text-base">Активные контрольные ({cpList.length})</h3>
+            {cpList.map(cp => (
+              <div key={cp.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-xs font-black">{cp.period_label}</span>
+                  <span className="ml-2 font-black text-sm">{cp.title}</span>
+                  <div className="text-xs font-bold text-slate-500 mt-0.5">{cp.target_grade} · {(cp.task_ids || []).length} заданий</div>
+                </div>
+                <button onClick={() => handleDeleteCheckpoint(cp.id)} className="p-2 rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
